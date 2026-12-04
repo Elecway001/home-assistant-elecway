@@ -54,5 +54,3 @@ Run the integration tests in a Python 3.14 virtual environment:
 python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
-
-The integration is based on [Home Assistant Core PR #185949](https://github.com/home-assistant/core/pull/185949), at commit `8142e820fe5d8a6c6636fd9fe884ea08548d788d`.
