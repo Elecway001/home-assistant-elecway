@@ -1,0 +1,3 @@
+aioelecway==0.1.1
+pytest-homeassistant==2026.11.0
+zeroconf==0.152.0
