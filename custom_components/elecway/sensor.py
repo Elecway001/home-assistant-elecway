@@ -58,6 +58,7 @@ SENSORS: tuple[ElecwaySensorDescription, ...] = (
     ),
     ElecwaySensorDescription(
         key="battery_soc",
+        translation_key="battery_soc",
         device_class=SensorDeviceClass.BATTERY,
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,

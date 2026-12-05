@@ -37,6 +37,33 @@ async def test_sensors(
     assert device.serial_number == SERIAL
 
 
+async def test_battery_name_with_chinese_server_language(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the existing battery identity and use the integration's English name."""
+    hass.config.language = "zh-Hans"
+    config_entry.add_to_hass(hass)
+    battery = entity_registry.async_get_or_create(
+        "sensor",
+        "elecway",
+        f"{SERIAL}_battery_soc",
+        config_entry=config_entry,
+        suggested_object_id=f"elecway_{SERIAL.lower()}_battery",
+        original_name="电池",
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    updated = entity_registry.async_get(battery.entity_id)
+    assert updated is not None
+    assert updated.id == battery.id
+    assert updated.translation_key == "battery_soc"
+    assert updated.original_name == "Battery"
+
+
 async def test_push_updates(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

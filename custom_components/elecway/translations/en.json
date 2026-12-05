@@ -36,6 +36,9 @@
       "battery_power": {
         "name": "Battery power"
       },
+      "battery_soc": {
+        "name": "Battery"
+      },
       "battery_total_charge": {
         "name": "Battery total charge"
       },
