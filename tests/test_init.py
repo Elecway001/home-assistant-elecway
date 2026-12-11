@@ -1,15 +1,38 @@
 """Test setup retries and listener lifetime."""
 
+from http import HTTPStatus
 from unittest.mock import AsyncMock, patch
 
-from aioelecway import ElecwayError
 import pytest
+from aioelecway import ElecwayError
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.usefixtures("mock_client")
+
+
+async def test_bundled_dashboard(
+    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
+) -> None:
+    """Register the frontend module and serve the packaged script."""
+    assert await async_setup_component(hass, "http", {})
+    hass.config.components.add("frontend")
+    url = "/elecway/elecway-dashboard.js"
+
+    with patch("homeassistant.components.frontend.add_extra_js_url") as register:
+        assert await async_setup_component(hass, "elecway", {})
+        await hass.async_block_till_done()
+    register.assert_called_once_with(hass, url)
+
+    client = await hass_client_no_auth()
+    script = await client.get(url)
+    assert script.status == HTTPStatus.OK
+    assert "javascript" in script.content_type
+    assert "ll-strategy-dashboard-elecway" in await script.text()
 
 
 async def test_setup_unload(

@@ -21,6 +21,16 @@ After installation, go to **Settings → Devices & services → Add integration*
 
 If you already use an internal Elecway build with the same domain, keep that deployment and evaluate this release in a separate Home Assistant instance. The internal build has a different configuration and entity schema.
 
+## Add the dashboard
+
+1. Restart Home Assistant after installing or updating Elecway, then refresh your browser.
+2. Go to **Settings → Dashboards → Add dashboard → Community dashboards**.
+3. Select **Elecway Storage**, then choose **Create**.
+
+The integration loads the dashboard resource automatically. The dashboard creates a tab for each Elecway storage device and updates the layout when you refresh the page. The power chart uses data from History and Recorder.
+
+If you previously installed the standalone Elecway Storage Dashboard, uninstall that plugin and remove any remaining manual `elecway-dashboard.js` resource from **Settings → Dashboards → Resources** or your YAML resource configuration. Refresh the browser to load the bundled version. Existing dashboards using `strategy: {type: "custom:elecway"}` can stay in place.
+
 ## Sensors
 
 | Sensor | Unit |

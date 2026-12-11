@@ -1,14 +1,43 @@
 """The Elecway local storage integration."""
 
+from pathlib import Path
+
 from aioelecway import StorageClient
 
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_when_setup
 
 from .coordinator import ElecwayConfigEntry, ElecwayCoordinator
 
 PLATFORMS = [Platform.SENSOR]
+DASHBOARD_URL = "/elecway/elecway-dashboard.js"
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the bundled dashboard for all Elecway devices."""
+    async_when_setup(hass, "frontend", _async_register_dashboard)
+    return True
+
+
+async def _async_register_dashboard(hass: HomeAssistant, _: str) -> None:
+    """Serve the dashboard module after the frontend is ready."""
+    from homeassistant.components.frontend import add_extra_js_url
+    from homeassistant.components.http import StaticPathConfig
+
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                DASHBOARD_URL,
+                str(Path(__file__).parent / "www" / "elecway-dashboard.js"),
+                # Let browsers revalidate the script after integration updates.
+                cache_headers=False,
+            )
+        ]
+    )
+    add_extra_js_url(hass, DASHBOARD_URL)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ElecwayConfigEntry) -> None:
