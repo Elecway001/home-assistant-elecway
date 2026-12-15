@@ -1,12 +1,13 @@
 # Elecway for Home Assistant
 
-Monitor [Elecway](https://www.elecway.com) energy storage over your local network. The integration reads live telemetry using local WebSocket and provides read-only sensors. Setup works without an Elecway cloud account.
+Monitor [Elecway](https://www.elecway.com) devices over your local network. The integration supports Elecway energy storage systems (local WebSocket telemetry) and Elecway CT meters (local HTTP JSON-RPC). Setup works without an Elecway cloud account.
 
 ## Requirements
 
 - Home Assistant 2026.11.0 or later.
-- An Elecway S2, S3, S-A, S-B, L-A, or L-B energy storage device with network module firmware 1.0 or later, local WebSocket telemetry, and mDNS discovery.
-- The device and Home Assistant must be on the same local network, with mDNS and local WebSocket traffic allowed between them.
+- Energy storage: an Elecway S2, S3, S-A, S-B, L-A, or L-B with network module firmware 1.0 or later, local WebSocket telemetry, and mDNS discovery.
+- CT meter: an ELECWAY-3CT150 (or compatible ELECWAY-3CT series) meter with firmware exposing HTTP JSON-RPC at `http://<ip>/rpc`.
+- The device and Home Assistant must be able to reach each other on the local network. Storage mDNS discovery requires both devices on the same L2 network; CT meters can be added manually by IP even across routed subnets.
 
 <!-- ha-marketplace:exclude-start -->
 ## Install
@@ -17,7 +18,10 @@ Monitor [Elecway](https://www.elecway.com) energy storage over your local networ
 
 ## Configure
 
-After installation, go to **Settings → Devices & services → Add integration** and select **Elecway**. Select your device by serial number and address, then confirm. Home Assistant waits for a valid device report before completing setup. Repeat for each storage device.
+After installation, go to **Settings → Devices & services → Add integration** and select **Elecway**.
+
+- **Energy storage**: select your discovered device by serial number and address, then confirm. Home Assistant waits for a valid device report before completing setup.
+- **CT meter**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls `Shelly.GetStatus` every 5 seconds.
 
 If you already use an internal Elecway build with the same domain, keep that deployment and evaluate this release in a separate Home Assistant instance. The internal build has a different configuration and entity schema.
 
@@ -32,6 +36,8 @@ The integration loads the dashboard resource automatically. The dashboard create
 If you previously installed the standalone Elecway Storage Dashboard, uninstall that plugin and remove any remaining manual `elecway-dashboard.js` resource from **Settings → Dashboards → Resources** or your YAML resource configuration. Refresh the browser to load the bundled version. Existing dashboards using `strategy: {type: "custom:elecway"}` can stay in place.
 
 ## Sensors
+
+### Energy storage sensors
 
 | Sensor | Unit |
 | --- | --- |
@@ -48,11 +54,23 @@ If you previously installed the standalone Elecway Storage Dashboard, uninstall 
 
 Battery power retains the sign reported by the device. The integration shows missing measurements as unknown, and marks sensors unavailable when the connection is lost or valid reports stop. Sensors recover after valid reports resume.
 
+### CT meter sensors
+
+The CT meter integration exposes sensors for `em:0` and `em:1` (three phases each), `emdata:0`/`emdata:1`, device temperature, generation totals, and diagnostics:
+
+- Per phase: voltage (V), current (A), active power (W), apparent power (VA), reactive power (var), power factor, frequency (Hz)
+- Per meter totals: total current, total active/apparent/reactive power
+- Energy per phase and total: import/export energy (kWh)
+- Device: temperature (°C), today/total generation and grid export (kWh)
+- Diagnostics (disabled by default for some): uptime, free RAM, free filesystem, WiFi RSSI/SSID, IP address
+
+CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so "Free Filesystem" may represent used space.
+
 ## Troubleshooting
 
-If no devices are found, check that the storage device is powered on and on the same network as Home Assistant. Check that the network allows mDNS and that guest network or access point isolation is disabled for these devices. Devices already configured in Home Assistant are omitted from the selection list.
+If no storage devices are found, check that the device is powered on and on the same network as Home Assistant. Check that the network allows mDNS and that guest network or access point isolation is disabled for these devices. Devices already configured in Home Assistant are omitted from the selection list. To add a CT meter, use the manual IP option in the same dialog.
 
-If setup fails or sensors become unavailable, check the device's network connection and local WebSocket support. Once connectivity is restored, allow the integration to reconnect and receive new measurements.
+If setup fails or sensors become unavailable, check the device's network connection and local WebSocket/HTTP RPC support. Once connectivity is restored, allow the integration to reconnect or poll again and receive new measurements. For CT meters, verify that `http://<ip>/rpc` responds to `Shelly.GetDeviceInfo`.
 
 To remove a device, open its Elecway entry under **Settings → Devices & services** and select **Delete** from the entry menu. To uninstall the integration, go to **Settings → Marketplace → Elecway** and select **Uninstall**.
 
@@ -64,3 +82,5 @@ Run the integration tests in a Python 3.14 virtual environment:
 python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
+
+See [SKILL.md](SKILL.md) for repository structure, device protocols, and agent development guidance.

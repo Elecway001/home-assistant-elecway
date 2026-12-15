@@ -2,12 +2,12 @@
   "config": {
     "abort": {
       "already_configured": "Device is already configured",
-      "no_devices_found": "No unconfigured Elecway storage devices were found. Check that the device is on the same network and supports local WebSocket communication.",
       "not_supported": "This discovery is not a supported Elecway storage device."
     },
     "error": {
       "cannot_connect": "Failed to connect",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "invalid_response": "The device did not return valid Elecway CT meter information"
     },
     "flow_title": "Elecway {serial_number}",
     "step": {
@@ -21,7 +21,15 @@
         "data_description": {
           "device": "The storage device to add to Home Assistant."
         },
-        "description": "Select an Elecway energy storage device on your local network."
+        "description": "Select an Elecway energy storage device on your local network, or add an Elecway CT meter manually by IP address."
+      },
+      "ct": {
+        "title": "Connect an Elecway CT meter",
+        "description": "Enter the IP address and port of the Elecway CT meter. The device must expose HTTP JSON-RPC at /rpc.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        }
       }
     }
   },

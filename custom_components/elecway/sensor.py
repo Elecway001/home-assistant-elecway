@@ -18,8 +18,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from homeassistant.config_entries import ConfigEntry
+
 from .const import DOMAIN
-from .coordinator import ElecwayConfigEntry, ElecwayCoordinator
+from .coordinator import ElecwayCoordinator
+from .ct_coordinator import ElecwayCtCoordinator
+from .ct_sensor import async_setup_ct_entry
 
 PARALLEL_UPDATES = 0
 
@@ -117,10 +121,13 @@ SENSORS: tuple[ElecwaySensorDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ElecwayConfigEntry,
+    entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Create a fixed set of sensors; unsupported measurements remain unknown."""
+    """Create sensors for storage devices or CT meters."""
+    if isinstance(entry.runtime_data, ElecwayCtCoordinator):
+        await async_setup_ct_entry(entry.runtime_data, async_add_entities)
+        return
     async_add_entities(
         ElecwaySensor(entry.runtime_data, description) for description in SENSORS
     )

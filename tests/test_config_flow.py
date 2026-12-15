@@ -136,12 +136,13 @@ async def test_address_update(
 
 
 async def test_no_devices(hass: HomeAssistant, mock_discover: AsyncMock) -> None:
-    """No discovery produces actionable guidance."""
+    """No storage discovery still allows adding a CT meter manually."""
     mock_discover.return_value = {}
     result = await hass.config_entries.flow.async_init(
         "elecway", context={"source": SOURCE_USER}
     )
-    assert result["reason"] == "no_devices_found"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
 
 
 @pytest.mark.usefixtures("mock_discover")
@@ -153,7 +154,8 @@ async def test_all_configured(
     result = await hass.config_entries.flow.async_init(
         "elecway", context={"source": SOURCE_USER}
     )
-    assert result["reason"] == "no_devices_found"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
 
 
 @pytest.mark.parametrize(

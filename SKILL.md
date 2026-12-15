@@ -1,0 +1,66 @@
+---
+name: elecway-home-assistant
+description: Develop, test, and deploy the Elecway Home Assistant custom integration. Covers local WebSocket energy storage devices and HTTP JSON-RPC ELECWAY-3CT150 CT meters.
+---
+
+# Elecway Home Assistant Integration Skill
+
+## Repository
+
+- Single HACS integration: `custom_components/elecway/` (domain `elecway`).
+- Tests: `tests/` (pytest + pytest-homeassistant, Python 3.14 required).
+- Validate workflow: `.github/workflows/validate.yaml` (hassfest, HACS action, pytest).
+- Do not add a second `custom_components/<domain>` directory; HACS assumes one integration per repository. Both storage and CT meter support live under `custom_components/elecway/`.
+
+## Supported devices
+
+### Energy storage (existing, local WebSocket)
+
+- Models: Elecway S2, S3, S-A, S-B, L-A, L-B.
+- Uses `aioelecway==0.1.1` (`StorageClient`) over local WebSocket.
+- mDNS discovery: `_http._tcp.local.` service name prefix `EwayEnergyStorage-`.
+- Fixed 10 sensors (`sensor.py` `SENSORS`), push updates via `ElecwayCoordinator.async_listen()`.
+- Bundled dashboard at `www/elecway-dashboard.js`.
+
+### CT meter (ELECWAY-3CT150, HTTP JSON-RPC)
+
+- Added manually by IP/port in config flow (`device` dropdown option `CT_MANUAL_OPTION` → `async_step_ct`).
+- Config entry data: `device_type="ct"`, `host`, `port`, `mac`, `model`, `device_id`, `sw_version`, `fw_id`.
+- Unique ID: `ct_<MAC uppercase>`; device identifier `(elecway, ct_<MAC>)`.
+- `ct_api.py`: aiohttp `POST http://<ip>:<port>/rpc` JSON-RPC 2.0 client (5 s timeout).
+- `ct_coordinator.py`: `ElecwayCtCoordinator` polls `Shelly.GetStatus` every 5 s.
+- `ct_sensor.py`: generates 77 entities from status keys `em:0`/`em:1`, `emdata:0`/`emdata:1`, `temperature:0`, root generation keys, `sys`, `wifi`.
+
+Protocol details:
+- Request `{"id": N, "method": "Shelly.GetDeviceInfo"}`; HTTP status is 200 even for RPC errors — inspect `error`.
+- `Shelly.GetDeviceInfo`: `id`, `mac`, `model` (`ELECWAY-3CT150`), `gen`, `fw_id`, `ver`, `auth_en`.
+- `Shelly.GetStatus`: `sys`, `wifi`, `mqtt`, `em:0`/`em:1` (a/b/c current A, voltage V, act_power W, aprt_power VA, react_power var, pf, freq Hz, totals), `emdata:0`/`emdata:1` (phase/total import/export energy kWh), `temperature:0` (`tC`/`tF`), root `todayGen`, `totalGen`, `todayGridGen`, `totalGridGen`.
+- Other existing firmware RPCs: `EM.GetConfig`/`EM.SetConfig` (`anti_backflow` bool, CT `reverse` polarity), `Wifi.Scan`/`Wifi.SetConfig`, `EMData.ResetCounters`, `Shelly.Reboot`.
+- Firmware limitations: `/rpc` WebSocket returns 404 (HTTP RPC only); `/log` WS is log text; `WS.GetConfig`/`WS.SetConfig` not implemented; `sys.mac` may differ from `GetDeviceInfo.mac` (use the latter); `sys.fs_free` currently returns used size.
+
+## Architecture dispatch
+
+- `__init__.py`: `entry.data.get("device_type") == "ct"` → `ElecwayCtClient` + `ElecwayCtCoordinator` + `async_forward_entry_setups`; otherwise existing storage `StorageClient` path.
+- `sensor.py`: `isinstance(entry.runtime_data, ElecwayCtCoordinator)` dispatches to `async_setup_ct_entry`; storage behavior unchanged.
+- `config_flow.py`: user step lists discovered storage devices plus `Elecway CT meter (manual IP)`; `async_step_ct` validates model prefix `ELECWAY-3CT`.
+
+## Testing
+
+Run in Python 3.14 environment (existing requirements):
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m pytest -q
+```
+
+Key tests:
+- `tests/test_config_flow.py` — storage discovery/validation plus CT manual entry tests live in `tests/test_ct.py`.
+- `tests/test_ct.py` — CT config flow success/errors/model check, 77 sensors, values, device registry, unavailable/recovery.
+- Existing storage snapshot tests must remain unchanged/passing.
+
+## Do not
+
+- Do not break the single-integration HACS layout or existing storage entry schema (entries without `device_type` are storage).
+- Do not require cloud credentials or hardcode device IPs/passwords/tokens.
+- Do not assume `/rpc` WebSocket exists in current firmware.
+- Avoid high-frequency writes to firmware RPC config methods (they save to flash).

@@ -1,21 +1,35 @@
-"""Configure a discovered local Elecway storage device."""
+"""Configure a discovered Elecway device."""
 
 from typing import Any, override
 
 from aioelecway import ElecwayError, StorageClient
 import probatio
+import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_MODEL, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import DOMAIN, LOGGER
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_DEVICE_TYPE,
+    CONF_FW_ID,
+    CONF_MAC,
+    CONF_SW_VERSION,
+    CT_MANUAL_OPTION,
+    CT_MODEL_PREFIX,
+    DEFAULT_CT_PORT,
+    DEVICE_TYPE_CT,
+    DOMAIN,
+    LOGGER,
+)
+from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError
 from .discovery import async_discover, storage_serial_number
 
 
 class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Configure one entry per storage serial number."""
+    """Configure one entry per storage serial number or CT meter MAC."""
 
     VERSION = 1
 
@@ -28,11 +42,12 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Select a storage device discovered on the local network."""
+        """Select a discovered storage device or add a CT meter manually."""
         if user_input is not None:
-            return await self.async_step_zeroconf(
-                self._devices[user_input[CONF_DEVICE]]
-            )
+            selected = user_input[CONF_DEVICE]
+            if selected == CT_MANUAL_OPTION:
+                return await self.async_step_ct()
+            return await self.async_step_zeroconf(self._devices[selected])
 
         configured = self._async_current_ids(include_ignore=False)
         self._devices = {
@@ -40,20 +55,73 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             for serial, info in (await async_discover(self.hass)).items()
             if serial not in configured
         }
-        if not self._devices:
-            return self.async_abort(reason="no_devices_found")
+        options = {
+            serial: f"{serial} ({info.host})"
+            for serial, info in self._devices.items()
+        }
+        options[CT_MANUAL_OPTION] = "Elecway CT meter (manual IP)"
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_DEVICE): probatio.In(
-                        {
-                            serial: f"{serial} ({info.host})"
-                            for serial, info in self._devices.items()
-                        }
+                {probatio.Required(CONF_DEVICE): probatio.In(options)}
+            ),
+        )
+
+    async def async_step_ct(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate and add an Elecway CT meter by IP address."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = str(user_input[CONF_HOST]).strip()
+            port = int(user_input.get(CONF_PORT, DEFAULT_CT_PORT))
+            client = ElecwayCtClient(
+                async_get_clientsession(self.hass), host, port
+            )
+            try:
+                info = await client.async_get_device_info()
+            except ElecwayCtConnectionError:
+                errors["base"] = "cannot_connect"
+            except ElecwayCtApiError:
+                errors["base"] = "invalid_response"
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected error validating Elecway CT meter")
+                errors["base"] = "unknown"
+            else:
+                mac = str(info.get("mac") or "").strip().upper()
+                model = str(info.get("model") or "").strip()
+                if not mac or not model.upper().startswith(CT_MODEL_PREFIX):
+                    errors["base"] = "invalid_response"
+                else:
+                    await self.async_set_unique_id(f"ct_{mac}")
+                    self._abort_if_unique_id_configured(
+                        updates={CONF_HOST: host, CONF_PORT: port}
                     )
+                    return self.async_create_entry(
+                        title=f"Elecway CT {mac}",
+                        data={
+                            CONF_DEVICE_TYPE: DEVICE_TYPE_CT,
+                            CONF_HOST: host,
+                            CONF_PORT: port,
+                            CONF_MAC: mac,
+                            CONF_MODEL: model,
+                            CONF_DEVICE_ID: str(info.get("id") or ""),
+                            CONF_SW_VERSION: str(info.get("ver") or ""),
+                            CONF_FW_ID: str(info.get("fw_id") or ""),
+                        },
+                    )
+
+        return self.async_show_form(
+            step_id="ct",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST): str,
+                    vol.Required(CONF_PORT, default=DEFAULT_CT_PORT): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=65535)
+                    ),
                 }
             ),
+            errors=errors,
         )
 
     @override
