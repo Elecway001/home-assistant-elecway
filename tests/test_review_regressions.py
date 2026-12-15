@@ -1,9 +1,8 @@
-"""Regression probes for review findings, expected to fail on current code."""
-import pytest
+"""Regression tests for CT identity verification and delayed diagnostic entities."""
 from .test_ct import ct_client, ct_entry, INFO, STATUS
 from homeassistant.const import STATE_UNAVAILABLE
 
-@pytest.mark.xfail(strict=True, reason="P1: identity is cached indefinitely after successful requests")
+
 async def test_identity_change_without_failed_poll(hass, ct_client, ct_entry):
     ct_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(ct_entry.entry_id)
@@ -14,7 +13,7 @@ async def test_identity_change_without_failed_poll(hass, ct_client, ct_entry):
     await hass.async_block_till_done()
     assert hass.states.get("sensor.elecway_ct_aabbccddeeff_meter_1_phase_a_voltage").state == STATE_UNAVAILABLE
 
-@pytest.mark.xfail(strict=True, reason="P2: unchanged key set skips creation after wifi null becomes a dict")
+
 async def test_wifi_null_then_ready(hass, ct_client, ct_entry):
     ct_client.async_get_status.return_value = {**STATUS, "wifi": None}
     ct_entry.add_to_hass(hass)

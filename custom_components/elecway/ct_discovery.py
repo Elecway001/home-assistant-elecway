@@ -71,8 +71,10 @@ async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any
         if not await service.async_request(aiozc.zeroconf, 2000):
             return None
         info = info_from_service(service)
+        if info is None:
+            return None
         port = info.port if service_type == "_http._tcp.local." else DEFAULT_CT_PORT
-        return (info.host, port) if port else None
+        return (info.host, port) if port and info.host else None
 
     endpoints = {
         endpoint

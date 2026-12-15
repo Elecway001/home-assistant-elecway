@@ -51,7 +51,9 @@ async def async_discover(hass: HomeAssistant) -> dict[str, ZeroconfServiceInfo]:
     async def resolve(name: str) -> ZeroconfServiceInfo | None:
         info = AsyncServiceInfo(SERVICE_TYPE, name)
         if await info.async_request(aiozc.zeroconf, 2000):
-            return info_from_service(info)
+            service = info_from_service(info)
+            if service is not None and service.host and service.port is not None:
+                return service
         return None
 
     discovered = await asyncio.gather(*(resolve(name) for name in sorted(names)))

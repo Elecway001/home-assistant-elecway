@@ -348,9 +348,15 @@ def async_setup_ct_entry(
         components = tuple(
             sorted(
                 key
-                for key in status
-                if key.startswith(("em:", "emdata:", "em1:", "em1data:", "temperature:"))
-                or key in {"sys", "wifi", *root_keys}
+                for key, value in status.items()
+                if (
+                    (
+                        key.startswith(("em:", "emdata:", "em1:", "em1data:", "temperature:"))
+                        or key in {"sys", "wifi"}
+                    )
+                    and isinstance(value, dict)
+                )
+                or (key in root_keys and value is not None)
             )
         )
         if components == last_components:

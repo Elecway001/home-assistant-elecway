@@ -5,6 +5,11 @@ import aiohttp
 from .const import CT_API_TIMEOUT
 
 
+def is_plug_model(model: Any) -> bool:
+    """Return whether the reported model belongs to a supported plug."""
+    return str(model or "").strip().upper().startswith(("SPSW-", "ELECWAY-PLUG"))
+
+
 def normalize_plug_mac(value: Any) -> str | None:
     """Normalize supported MAC separators; reject incomplete or invalid values."""
     raw = re.sub(r"[:.\-\s]", "", str(value or "")).upper()
@@ -39,8 +44,7 @@ class ElecwayPlugClient:
 
     async def async_get_device_info(self) -> dict[str, Any]:
         info = await self.async_call("Shelly.GetDeviceInfo")
-        model = str(info.get("model") or "").strip().upper()
-        if not model.startswith(("SPSW-", "ELECWAY-PLUG")):
+        if not is_plug_model(info.get("model")):
             raise ElecwayPlugError("Unsupported plug model")
         await self.async_get_status()  # SPSW is also used by CT firmware.
         return info

@@ -79,8 +79,19 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_zeroconf(self._devices[selected])
 
         configured = self._async_current_ids(include_ignore=False)
-        storage_devices, ct_devices, plug_devices = await asyncio.gather(
-            async_discover(self.hass), async_discover_ct_mdns(self.hass), async_discover_plugs(self.hass)
+        results = await asyncio.gather(
+            async_discover(self.hass),
+            async_discover_ct_mdns(self.hass),
+            async_discover_plugs(self.hass),
+            return_exceptions=True,
+        )
+        for source_name, item in zip(("storage", "ct", "plug"), results, strict=True):
+            if isinstance(item, asyncio.CancelledError):
+                raise item
+            if isinstance(item, BaseException):
+                LOGGER.warning("mDNS discovery failed for %s: %s", source_name, item)
+        storage_devices, ct_devices, plug_devices = (
+            {} if isinstance(item, BaseException) else item for item in results
         )
         self._devices = {
             serial: info
@@ -398,6 +409,9 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 info = await ElecwayPlugClient(async_get_clientsession(self.hass), host, port).async_get_device_info()
             except ElecwayPlugError:
                 errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected error validating Elecway plug")
+                errors["base"] = "unknown"
             else:
                 self._plug_pending = self._async_plug_identity({"info": info, "host": host, "port": port})
                 return await self.async_step_plug_confirm()
@@ -419,9 +433,17 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             })
         await self.async_set_unique_id(f"plug_{serial}")
         self._abort_if_plug_configured(data["host"], data["port"])
+        identity_source = data.get(CONF_IDENTITY_SOURCE, "mdns")
         for entry in self.hass.config_entries.async_entries(DOMAIN):
-            if (entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
-                and entry.data.get(CONF_HOST) == data["host"] and entry.data.get(CONF_PORT) == data["port"]):
+            if (
+                entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
+                and entry.data.get(CONF_HOST) == data["host"]
+                and entry.data.get(CONF_PORT) == data["port"]
+                and (
+                    identity_source == "address"
+                    or entry.data.get(CONF_IDENTITY_SOURCE, "mdns") == "address"
+                )
+            ):
                 return self.async_abort(reason="already_configured")
         label = serial if data.get(CONF_IDENTITY_SOURCE, "mdns") == "mdns" else data["host"]
         return self.async_create_entry(title=f"Elecway Plug {label}", data={

@@ -69,16 +69,17 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if (self.host, self.port) != (self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]):
+            raise UpdateFailed("Meter address changed; waiting for reload")
         try:
-            if not self._identity_verified:
-                info = await self.client.async_get_device_info()
-                mac = str(info.get("mac") or "").strip().upper()
-                if mac != self.mac.upper():
-                    raise ElecwayCtApiError(
-                        "Device identity mismatch: "
-                        f"expected {self.mac}, got {mac or 'unknown'}"
-                    )
-                self._identity_verified = True
+            info = await self.client.async_get_device_info()
+            mac = str(info.get("mac") or "").strip().upper()
+            if mac != self.mac.upper():
+                raise ElecwayCtApiError(
+                    "Device identity mismatch: "
+                    f"expected {self.mac}, got {mac or 'unknown'}"
+                )
+            self._identity_verified = True
             status = await self.client.async_get_status()
         except (ElecwayCtConnectionError, ElecwayCtApiError) as err:
             self._identity_verified = False

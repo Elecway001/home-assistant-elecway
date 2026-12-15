@@ -97,3 +97,81 @@ async def test_scan_filters_host_port_pair(hass,mock_setup_entry,configured_port
         assert result["data_schema"]({"device":"192.0.2.1"})["device"]=="192.0.2.1"
     else:
         assert result["errors"]=={"base":"no_plugs_found"}
+
+
+async def test_stale_coordinator_blocks_poll_and_command_during_reload(hass, plug_server):
+    server, state = plug_server
+    entry = await add_manual(hass, server)
+    coordinator = entry.runtime_data
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "host": "192.0.2.99"})
+    before_status = sum(method == "Switch.GetStatus" for method, _ in state["calls"])
+    with patch("custom_components.elecway.plug_coordinator.info_from_service",
+               return_value=SimpleNamespace(host="192.0.2.99", port=server.port)):
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        assert sum(method == "Switch.GetStatus" for method, _ in state["calls"]) == before_status
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_output(False)
+    assert not any(method == "Switch.Set" for method, _ in state["calls"])
+
+
+async def test_plug_coordinator_handles_none_info_from_service(hass, plug_server):
+    server, state = plug_server
+    entry = await add_manual(hass, server)
+    coordinator = entry.runtime_data
+    with patch("custom_components.elecway.plug_coordinator.info_from_service", return_value=None):
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+        with pytest.raises(HomeAssistantError):
+            await coordinator.async_set_output(False)
+    assert not any(method == "Switch.Set" for method, _ in state["calls"])
+
+
+async def test_new_mdns_plug_not_blocked_by_stale_mdns_entry_ip(hass, mock_setup_entry):
+    stale = MockConfigEntry(
+        domain="elecway",
+        unique_id="plug_SPA",
+        title="Elecway Plug SPA",
+        data={
+            "device_type": "plug", "host": "192.0.2.10", "port": 80, "serial": "SPA",
+            "identity_source": "mdns", "mac": INFO["mac"],
+            "service_name": "EwayPlug-SPA._http._tcp.local.", "model": INFO["model"],
+        },
+    )
+    stale.add_to_hass(hass)
+    with patch("custom_components.elecway.config_flow.ElecwayPlugClient") as client:
+        client.return_value.async_get_device_info = AsyncMock(return_value=INFO)
+        result = await hass.config_entries.flow.async_init(
+            "elecway", context={"source": SOURCE_ZEROCONF}, data=announcement("SPB", "192.0.2.10")
+        )
+        assert result["step_id"] == "plug_confirm"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "plug_SPB"
+
+
+async def test_step_user_survives_malformed_mdns_discovery(hass):
+    with (
+        patch("custom_components.elecway.config_flow.async_discover", side_effect=RuntimeError("boom")),
+        patch("custom_components.elecway.config_flow.async_discover_ct_mdns", return_value={}),
+        patch("custom_components.elecway.config_flow.async_discover_plugs", return_value={}),
+    ):
+        result = await hass.config_entries.flow.async_init("elecway", context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+
+async def test_step_plug_handles_unexpected_exception(hass):
+    with (
+        patch("custom_components.elecway.config_flow.async_discover", return_value={}),
+        patch("custom_components.elecway.config_flow.async_discover_ct_mdns", return_value={}),
+        patch("custom_components.elecway.config_flow.async_discover_plugs", return_value={}),
+    ):
+        result = await hass.config_entries.flow.async_init("elecway", context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"device": PLUG_MANUAL_OPTION})
+    with patch("custom_components.elecway.config_flow.ElecwayPlugClient", side_effect=RuntimeError("boom")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"host": "192.0.2.50", "port": 80}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}

@@ -39,7 +39,7 @@ async def async_discover_plugs(hass) -> dict[str, dict[str, Any]]:
         if not await info.async_request(aiozc.zeroconf, 2000):
             return None
         service = info_from_service(info)
-        if service.port is None:
+        if service is None or service.port is None or not service.host:
             return None
         try:
             device = await ElecwayPlugClient(session, service.host, service.port).async_get_device_info()

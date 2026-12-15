@@ -8,7 +8,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from zeroconf.asyncio import AsyncServiceInfo
 from .const import CONF_IDENTITY_SOURCE, CONF_MAC, CONF_SERIAL, CONF_SERVICE_NAME, DOMAIN, LOGGER, PLUG_PLACEHOLDER_MAC, SERVICE_TYPE
-from .plug_api import ElecwayPlugError, normalize_plug_mac
+from .plug_api import ElecwayPlugError, is_plug_model, normalize_plug_mac
 
 
 class ElecwayPlugCoordinator(DataUpdateCoordinator):
@@ -16,6 +16,8 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.client = client
         self.serial = entry.data[CONF_SERIAL]
+        self._host = entry.data[CONF_HOST]
+        self._port = entry.data[CONF_PORT]
         self._command_lock = asyncio.Lock()
         super().__init__(hass, LOGGER, name=entry.title, config_entry=entry,
                          update_interval=timedelta(seconds=5))
@@ -30,7 +32,11 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
         )
 
     async def _async_verify_identity(self, *, for_command=False):
+        if (self._host, self._port) != (self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]):
+            raise ElecwayPlugError("Plug address changed; waiting for reload")
         info = await self.client.async_call("Shelly.GetDeviceInfo")
+        if not is_plug_model(info.get("model")):
+            raise ElecwayPlugError("Unsupported plug model")
         actual = normalize_plug_mac(info.get("mac"))
         expected = normalize_plug_mac(self.entry.data.get(CONF_MAC))
         trusted_mac = expected is not None and expected != PLUG_PLACEHOLDER_MAC
@@ -52,7 +58,7 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
             if not await service.async_request(aiozc.zeroconf, 2000):
                 raise ElecwayPlugError("Unable to verify the plug's mDNS identity")
             resolved = info_from_service(service)
-            if resolved.host != self.entry.data[CONF_HOST] or resolved.port != self.entry.data[CONF_PORT]:
+            if resolved is None or resolved.host != self._host or resolved.port != self._port:
                 raise ElecwayPlugError("The plug's mDNS address no longer matches this entry")
 
     async def _async_update_data(self):
