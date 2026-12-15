@@ -99,3 +99,10 @@ Key tests:
 - A valid non-placeholder MAC correlates existing entries before endpoint/mDNS matching. Use the same resolver in manual, picker and zeroconf paths, preserving existing unique IDs across address/discovery changes. Placeholder MACs are never correlated across devices.
 - Legacy mDNS-identity entries check the serial endpoint before accepting every status update as well as before relay commands; failed resolution/mismatch leaves the last data intact and reports unavailable. Address-bound IP-only entries retain their explicit endpoint semantics without requiring multicast.
 - tests/test_plug_review_regressions.py covers reconnection identity rejection, MAC formats, cross-source/IP dedup, and actual confirmation rendering for manual+scan and mdns/mac/address with current translations and cached old {serial}/{host} text. Synthetic identifiers must not appear in user text.
+
+## Plug identity follow-up (1.2.4)
+
+- Verification policy is determined by the saved trusted identity: only a saved valid non-placeholder MAC is authoritative. For mDNS identities without one, always verify the saved serial endpoint, even if the current HTTP response contains a valid MAC. Address-bound IP-only configuration semantics are unchanged.
+- Identity resolution order: matching saved mDNS serial from an announcement, then valid independent MAC, then compatible endpoint fallback. A different known mDNS serial must not be overwritten by an IP match during DHCP swaps.
+- Both zeroconf and manual-confirmation address updates share _abort_if_plug_configured. Update a title only when it exactly equals the old generated Elecway Plug <host> title; leave custom titles intact, preserve unique IDs, and use HA's normal data-update/reload mechanism.
+- Scan configured-device filtering uses (host, port), not host alone. tests/test_plug_identity_followup.py covers missing/invalid/placeholder saved MAC with a new valid response, two mDNS plugs swapping IPs, automatic/custom titles in both update routes, and port 8080 vs 80 filtering.

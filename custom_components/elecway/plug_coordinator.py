@@ -33,18 +33,22 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
         info = await self.client.async_call("Shelly.GetDeviceInfo")
         actual = normalize_plug_mac(info.get("mac"))
         expected = normalize_plug_mac(self.entry.data.get(CONF_MAC))
-        if expected and actual != expected:
+        trusted_mac = expected is not None and expected != PLUG_PLACEHOLDER_MAC
+        if trusted_mac and actual != expected:
             raise ElecwayPlugError("Plug identity changed at the configured address")
         if for_command and self.entry.data.get(CONF_IDENTITY_SOURCE) == "address":
             # Address-bound legacy setup: target the user-configured endpoint,
             # and require real plug capabilities before issuing a command.
             await self.client.async_get_status()
         elif (self.entry.data.get(CONF_IDENTITY_SOURCE, "mdns") != "address"
-              and (not actual or actual == PLUG_PLACEHOLDER_MAC)):
+              and not trusted_mac):
             # A shared MAC cannot distinguish devices. Verify the serial endpoint
             # before accepting measurements as well as before relay commands.
             aiozc = await async_get_async_instance(self.hass)
-            service = AsyncServiceInfo(SERVICE_TYPE, self.entry.data[CONF_SERVICE_NAME])
+            service_name = self.entry.data.get(CONF_SERVICE_NAME)
+            if not service_name:
+                raise ElecwayPlugError("No saved trustworthy plug identity")
+            service = AsyncServiceInfo(SERVICE_TYPE, service_name)
             if not await service.async_request(aiozc.zeroconf, 2000):
                 raise ElecwayPlugError("Unable to verify the plug's mDNS identity")
             resolved = info_from_service(service)

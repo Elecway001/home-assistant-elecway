@@ -260,7 +260,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 "serial": serial, "service_name": discovery_info.name, CONF_IDENTITY_SOURCE: "mdns",
             })
             await self.async_set_unique_id(f"plug_{self._plug_pending['serial']}")
-            self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.host, CONF_PORT: discovery_info.port})
+            self._abort_if_plug_configured(discovery_info.host, discovery_info.port)
             return await self.async_step_plug_confirm()
         if is_ct_service(discovery_info.name, discovery_info.type):
             port = (
@@ -309,13 +309,14 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_subnet"
             else:
                 devices = await async_scan_plugs(async_get_clientsession(self.hass), hosts)
-                configured_hosts = {
-                    entry.data.get(CONF_HOST)
+                configured_endpoints = {
+                    (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT))
                     for entry in self.hass.config_entries.async_entries(DOMAIN)
                     if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
                 }
                 self._plug_scan_devices = {
-                    host: data for host, data in devices.items() if host not in configured_hosts
+                    host: data for host, data in devices.items()
+                    if (data["host"], data["port"]) not in configured_endpoints
                 }
                 if self._plug_scan_devices:
                     return await self.async_step_plug_select()
@@ -343,26 +344,30 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         mac = normalize_plug_mac(data["info"].get("mac"))
         entries = [entry for entry in self.hass.config_entries.async_entries(DOMAIN)
                    if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG]
-        # Correlate a real hardware MAC across addresses and discovery sources.
-        # Never correlate the shared firmware placeholder MAC.
-        match = None
-        if mac and mac != PLUG_PLACEHOLDER_MAC:
+        known = next((item for item in self._plug_devices.values()
+                      if item["host"] == host and item["port"] == port), None)
+        announcement = data if data.get("serial") and data.get("service_name") else known
+        announced_serial = announcement.get("serial") if announcement else None
+        # A known mDNS serial outranks an address which DHCP may have reassigned.
+        match = next((entry for entry in entries
+                      if announced_serial and entry.data.get(CONF_SERIAL) == announced_serial
+                      and entry.data.get(CONF_IDENTITY_SOURCE, "mdns") == "mdns"), None)
+        if match is None and mac and mac != PLUG_PLACEHOLDER_MAC:
             match = next((entry for entry in entries
                           if normalize_plug_mac(entry.data.get(CONF_MAC)) == mac), None)
         if match is None:
-            match = next((entry for entry in entries if entry.data.get(CONF_HOST) == host
-                          and entry.data.get(CONF_PORT) == port), None)
+            match = next((entry for entry in entries
+                          if entry.data.get(CONF_HOST) == host and entry.data.get(CONF_PORT) == port
+                          and (not announced_serial
+                               or entry.data.get(CONF_IDENTITY_SOURCE, "mdns") != "mdns"
+                               or entry.data.get(CONF_SERIAL) == announced_serial)), None)
         if match is not None:
             return {**data, "serial": match.data[CONF_SERIAL],
                     "service_name": match.data.get(CONF_SERVICE_NAME, ""),
                     CONF_IDENTITY_SOURCE: match.data.get(CONF_IDENTITY_SOURCE, "mdns")}
-        if data.get("serial") and data.get("service_name"):
-            return {**data, CONF_IDENTITY_SOURCE: data.get(CONF_IDENTITY_SOURCE, "mdns")}
-        known = next((item for item in self._plug_devices.values()
-                      if item["host"] == host and item["port"] == port), None)
-        if known is not None:
-            return {**data, "serial": known["serial"], "service_name": known["service_name"],
-                    CONF_IDENTITY_SOURCE: "mdns"}
+        if announcement is not None:
+            return {**data, "serial": announcement["serial"],
+                    "service_name": announcement["service_name"], CONF_IDENTITY_SOURCE: "mdns"}
         if mac and mac != PLUG_PLACEHOLDER_MAC:
             identity, source = f"mac_{mac}", "mac"
         else:
@@ -372,6 +377,16 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             identity = "address_" + hashlib.sha256(f"{host.lower()}:{port}".encode()).hexdigest()[:24]
             source = "address"
         return {**data, "serial": identity, "service_name": "", CONF_IDENTITY_SOURCE: source}
+
+    def _abort_if_plug_configured(self, host: str, port: int) -> None:
+        """Keep generated IP titles in sync while retaining user-chosen names."""
+        entry = next((entry for entry in self.hass.config_entries.async_entries(DOMAIN)
+                      if entry.unique_id == self.unique_id), None)
+        if (entry is not None and host != entry.data.get(CONF_HOST)
+            and entry.title == f"Elecway Plug {entry.data.get(CONF_HOST)}"):
+            self.hass.config_entries.async_update_entry(entry, title=f"Elecway Plug {host}")
+        # Let HA update data and schedule the normal reload for loaded entries.
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host, CONF_PORT: port})
 
     async def async_step_plug(self, user_input=None) -> ConfigFlowResult:
         """Add a plug with just its IP; HTTP port defaults to 80."""
@@ -403,7 +418,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 "host": data["host"], "serial": label,
             })
         await self.async_set_unique_id(f"plug_{serial}")
-        self._abort_if_unique_id_configured(updates={CONF_HOST: data["host"], CONF_PORT: data["port"]})
+        self._abort_if_plug_configured(data["host"], data["port"])
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             if (entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
                 and entry.data.get(CONF_HOST) == data["host"] and entry.data.get(CONF_PORT) == data["port"]):

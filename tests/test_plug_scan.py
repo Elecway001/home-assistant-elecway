@@ -94,7 +94,7 @@ async def test_scan_timeout_and_concurrency():
 
 async def test_scan_filter_configured_ip(hass,mock_setup_entry):
     from pytest_homeassistant.common import MockConfigEntry
-    entry=MockConfigEntry(domain="elecway",unique_id="plug_SP001",data={"device_type":"plug","host":"192.0.2.1"})
+    entry=MockConfigEntry(domain="elecway",unique_id="plug_SP001",data={"device_type":"plug","host":"192.0.2.1","port":80})
     entry.add_to_hass(hass)
     result=await start_scan(hass)
     with patch("custom_components.elecway.config_flow.async_scan_plugs",return_value={"192.0.2.1":{"info":INFO,"host":"192.0.2.1","port":80}}):
