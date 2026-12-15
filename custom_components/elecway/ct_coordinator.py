@@ -27,6 +27,8 @@ type ElecwayCtConfigEntry = ConfigEntry[ElecwayCtCoordinator]
 
 
 def _has_meter_data(status: dict[str, Any]) -> bool:
+    if isinstance(status.get("em1:0"), dict) and isinstance(status.get("em1data:0"), dict):
+        return True
     return any(key.startswith("em:") for key in status) and any(
         key.startswith("emdata:") for key in status
     )

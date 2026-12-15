@@ -52,7 +52,7 @@ ROOT_ENERGY_FIELDS: tuple[tuple[str, str, Any, int], ...] = (
 
 
 class ElecwayCtSensor(CoordinatorEntity[ElecwayCtCoordinator], SensorEntity):
-    """A sensor backed by a component field in Shelly.GetStatus."""
+    """A sensor backed by a real three-phase or single-channel meter field."""
 
     _attr_has_entity_name = True
 
@@ -117,6 +117,40 @@ def build_ct_entities(coordinator: ElecwayCtCoordinator) -> list[ElecwayCtSensor
     """Build all CT meter entities from the initial status payload."""
     status = coordinator.data if isinstance(coordinator.data, dict) else {}
     entities: list[ElecwayCtSensor] = []
+
+    if isinstance(status.get("em1:0"), dict):
+        # EM1 reports one channel, without the a_/b_/c_ field prefixes.
+        for field, label, unit, device_class, state_class, precision in EM_PHASE_FIELDS:
+            if field == "react_power":
+                continue  # Not implemented by the single-channel firmware.
+            entities.append(
+                ElecwayCtSensor(
+                    coordinator,
+                    key=f"em1:0_{field}",
+                    name=label,
+                    component_key="em1:0",
+                    sub_key=field,
+                    unit=unit,
+                    device_class=device_class,
+                    state_class=state_class,
+                    precision=precision,
+                )
+            )
+    if isinstance(status.get("em1data:0"), dict):
+        for field, label, precision in EMDATA_PHASE_FIELDS:
+            entities.append(
+                ElecwayCtSensor(
+                    coordinator,
+                    key=f"em1data:0_{field}",
+                    name=label,
+                    component_key="em1data:0",
+                    sub_key=field,
+                    unit="kWh",
+                    device_class=SensorDeviceClass.ENERGY,
+                    state_class=SensorStateClass.TOTAL_INCREASING,
+                    precision=precision,
+                )
+            )
 
     for component_key in sorted(key for key in status if key.startswith("em:")):
         meter_number = int(component_key.split(":", 1)[1]) + 1
@@ -315,7 +349,7 @@ def async_setup_ct_entry(
             sorted(
                 key
                 for key in status
-                if key.startswith(("em:", "emdata:", "temperature:"))
+                if key.startswith(("em:", "emdata:", "em1:", "em1data:", "temperature:"))
                 or key in {"sys", "wifi", *root_keys}
             )
         )

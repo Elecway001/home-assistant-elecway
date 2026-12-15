@@ -2,7 +2,8 @@
   "config": {
     "abort": {
       "already_configured": "Device is already configured",
-      "not_supported": "This discovery is not a supported Elecway storage device."
+      "not_supported": "This discovery is not a supported Elecway storage device or CT meter.",
+      "cannot_connect": "Unable to verify the discovered CT meter over HTTP."
     },
     "error": {
       "cannot_connect": "Failed to connect",
@@ -21,13 +22,13 @@
           "device": "Device"
         },
         "data_description": {
-          "device": "The storage device to add to Home Assistant."
+          "device": "The storage device or CT meter to add to Home Assistant."
         },
-        "description": "Select an Elecway energy storage device on your local network, or add an Elecway CT meter by network scan or manual IP address."
+        "description": "Select a discovered Elecway storage device or CT meter on your local network. You can also scan a subnet or enter a CT meter IP address."
       },
       "ct": {
         "title": "Connect an Elecway CT meter",
-        "description": "Enter the IP address and port of the Elecway CT meter. The device must expose HTTP JSON-RPC at /rpc.",
+        "description": "Enter the IP address and HTTP port of the Elecway CT meter.",
         "data": {
           "host": "Host",
           "port": "Port"
@@ -46,6 +47,10 @@
         "data": {
           "device": "Device"
         }
+      },
+      "ct_confirm": {
+        "title": "Discovered Elecway CT meter",
+        "description": "Set up Elecway CT {mac} at {host}?"
       }
     }
   },

@@ -65,3 +65,12 @@ Key tests:
 - Do not require cloud credentials or hardcode device IPs/passwords/tokens.
 - Do not assume `/rpc` WebSocket exists in current firmware.
 - Avoid high-frequency writes to firmware RPC config methods (they save to flash).
+
+## Single-channel C3 CT firmware
+
+- Supports `ELECWAY-CT*` and legacy `SPSW-*` models via GET `/rpc/Shelly.GetDeviceInfo`, `/rpc/EM1.GetStatus?id=0`, `/rpc/EM1Data.GetStatus?id=0`. Responses are raw JSON, not a JSON-RPC result envelope. POST-only three-phase devices keep their existing protocol and entity IDs.
+- `ct_api.py` detects the transport, validates both EM1 metering responses before accepting a legacy device, and returns `em1:0`/`em1data:0` plus optional actual EM1 temperature. Generic SPSW switches without EM1 support are rejected.
+- Do not poll single-channel `Shelly.GetStatus`: its switch, system, and WiFi fields are placeholders. Energy values from EM1Data are already kWh; preserve signed active power.
+- `tests/test_ct_single_phase.py` covers both model prefixes, GET fallback, discovery, real HTTP config/setup/entity values, offline recovery, temperature, rejection of SPSW switches, timeout, and unchanged three-phase POST behavior.
+
+- CT mDNS discovery: browse `_http._tcp.local.` and `_etc._udp.local.` on HA's shared Zeroconf instance, matching `EwayCT-*`, `elecway-ct*` and `elecway-3ct*` names case-insensitively. Model/MAC are verified via HTTP, not parsed from the service name (including repeated service suffixes). Use the HTTP SRV port for `_http`; use HTTP port 80 for `_etc` even when it advertises UDP 3333. User setup lists CT and storage concurrently; zeroconf notifications and list selection require CT confirmation and deduplicate by MAC.

@@ -30,6 +30,30 @@
     {
       "name": "ewayenergystorage-*",
       "type": "_http._tcp.local."
+    },
+    {
+      "name": "ewayct-*",
+      "type": "_http._tcp.local."
+    },
+    {
+      "name": "elecway-ct*",
+      "type": "_http._tcp.local."
+    },
+    {
+      "name": "elecway-3ct*",
+      "type": "_http._tcp.local."
+    },
+    {
+      "name": "ewayct-*",
+      "type": "_etc._udp.local."
+    },
+    {
+      "name": "elecway-ct*",
+      "type": "_etc._udp.local."
+    },
+    {
+      "name": "elecway-3ct*",
+      "type": "_etc._udp.local."
     }
   ]
 }

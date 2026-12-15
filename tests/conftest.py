@@ -99,3 +99,10 @@ def config_entry() -> MockConfigEntry:
         unique_id=SERIAL,
         data={CONF_HOST: "192.0.2.10", CONF_PORT: 8080, CONF_MODEL: MODEL},
     )
+
+
+@pytest.fixture(autouse=True)
+def mock_ct_mdns_discovery():
+    """Keep CT discovery unit tests off the real multicast network."""
+    with patch("custom_components.elecway.config_flow.async_discover_ct_mdns", return_value={}) as mock:
+        yield mock

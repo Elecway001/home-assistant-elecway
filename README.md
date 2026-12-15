@@ -6,7 +6,8 @@ Monitor [Elecway](https://www.elecway.com) devices over your local network. The 
 
 - Home Assistant 2026.11.0 or later.
 - Energy storage: an Elecway S2, S3, S-A, S-B, L-A, or L-B with network module firmware 1.0 or later, local WebSocket telemetry, and mDNS discovery.
-- CT meter: an ELECWAY-3CT150 (or compatible ELECWAY-3CT series) meter with firmware exposing HTTP JSON-RPC at `http://<ip>/rpc`.
+- Three-phase CT meter: an ELECWAY-3CT150 (or compatible ELECWAY-3CT series) meter exposing HTTP JSON-RPC at `http://<ip>/rpc`.
+- Single-channel CT meter: the C3 CT product reporting `ELECWAY-CT*`, or older firmware reporting `SPSW-*`, with GET `EM1.GetStatus?id=0` and `EM1Data.GetStatus?id=0` interfaces. SPSW models are accepted only when both metering interfaces return valid data.
 - The device and Home Assistant must be able to reach each other on the local network. Storage mDNS discovery requires both devices on the same L2 network; CT meters can be added manually by IP even across routed subnets.
 
 <!-- ha-marketplace:exclude-start -->
@@ -21,8 +22,11 @@ Monitor [Elecway](https://www.elecway.com) devices over your local network. The 
 After installation, go to **Settings → Devices & services → Add integration** and select **Elecway**.
 
 - **Energy storage**: select your discovered device by serial number and address, then confirm. Home Assistant waits for a valid device report before completing setup.
-- **CT meter (scan network)**: select **Elecway CT meter (scan network)**, enter an IPv4 subnet in CIDR notation (for example `10.100.200.0/23`, max 1024 hosts / `/22`, or a single IP), then select the discovered ELECWAY-3CT meter.
-- **CT meter (manual IP)**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls `Shelly.GetStatus` every 5 seconds.
+- **CT meter (automatic discovery)**: CT announcements such as `EwayCT-*._http._tcp.local.` or `EwayCT-*._etc._udp.local.` appear in the same device list as storage devices. Select the CT and confirm. Home Assistant also shows a discovery card when the service is announced. The device is verified using its HTTP model, MAC and metering interfaces. UDP service port 3333 is not used for HTTP; the HTTP port defaults to 80. This needs mDNS reachability, usually on the same LAN.
+- **CT meter (scan network)**: select **Elecway CT meter (scan network)**, enter an IPv4 subnet in CIDR notation (for example `10.100.200.0/23`, max 1024 hosts / `/22`, or a single IP), then select the discovered CT meter.
+- **CT meter (manual IP)**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls every 5 seconds. Three-phase meters use `Shelly.GetStatus`; single-channel meters use `EM1.GetStatus?id=0` and `EM1Data.GetStatus?id=0`.
+
+See [mDNS discovery rules and verified announcements](docs/mdns-discovery.md) for service names, port selection and CT identity validation.
 
 If you already use an internal Elecway build with the same domain, keep that deployment and evaluate this release in a separate Home Assistant instance. The internal build has a different configuration and entity schema.
 
@@ -65,7 +69,9 @@ The CT meter integration exposes sensors for `em:0` and `em:1` (three phases eac
 - Device: temperature (°C), today/total generation and grid export (kWh)
 - Diagnostics (disabled by default for some): uptime, free RAM, WiFi RSSI/SSID, IP address
 
-CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so the ambiguous Free Filesystem entity is intentionally not exposed.
+Single-channel C3 CT meters expose voltage, current, signed active power, apparent power, power factor, frequency, and import/export energy (already in kWh). Temperature appears only when reported by EM1. This firmware's aggregate `Shelly.GetStatus` contains placeholder diagnostics, so those values are not exposed. It uses GET `/rpc/<method>` with raw JSON responses; no firmware model change is required for legacy `SPSW-*` CT devices.
+
+Three-phase CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so the ambiguous Free Filesystem entity is intentionally not exposed.
 
 ## Troubleshooting
 

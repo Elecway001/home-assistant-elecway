@@ -1,5 +1,6 @@
 """Configure a discovered Elecway device."""
 
+import asyncio
 from typing import Any, override
 
 from aioelecway import ElecwayError, StorageClient
@@ -19,15 +20,14 @@ from .const import (
     CONF_SUBNET,
     CONF_SW_VERSION,
     CT_MANUAL_OPTION,
-    CT_MODEL_PREFIX,
     CT_SCAN_OPTION,
     DEFAULT_CT_PORT,
     DEVICE_TYPE_CT,
     DOMAIN,
     LOGGER,
 )
-from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError
-from .ct_discovery import async_discover_ct, parse_scan_subnet
+from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError, is_ct_model
+from .ct_discovery import async_discover_ct, async_discover_ct_mdns, is_ct_service, parse_scan_subnet
 from .discovery import async_discover, storage_serial_number
 
 
@@ -41,6 +41,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self._devices: dict[str, ZeroconfServiceInfo] = {}
         self._discovery: ZeroconfServiceInfo
         self._ct_devices: dict[str, dict[str, Any]] = {}
+        self._ct_pending: dict[str, Any] = {}
 
     @override
     async def async_step_user(
@@ -53,18 +54,31 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_ct()
             if selected == CT_SCAN_OPTION:
                 return await self.async_step_ct_scan()
+            if selected in self._ct_devices:
+                self._ct_pending = self._ct_devices[selected]
+                return await self.async_step_ct_confirm()
             return await self.async_step_zeroconf(self._devices[selected])
 
         configured = self._async_current_ids(include_ignore=False)
+        storage_devices, ct_devices = await asyncio.gather(
+            async_discover(self.hass), async_discover_ct_mdns(self.hass)
+        )
         self._devices = {
             serial: info
-            for serial, info in (await async_discover(self.hass)).items()
+            for serial, info in storage_devices.items()
             if serial not in configured
         }
         options = {
             serial: f"{serial} ({info.host})"
             for serial, info in self._devices.items()
         }
+        self._ct_devices = {
+            mac: data for mac, data in ct_devices.items() if f"ct_{mac}" not in configured
+        }
+        options.update({
+            mac: f"Elecway CT {mac} ({data['host']})"
+            for mac, data in self._ct_devices.items()
+        })
         options[CT_SCAN_OPTION] = "Elecway CT meter (scan network)"
         options[CT_MANUAL_OPTION] = "Elecway CT meter (manual IP)"
         return self.async_show_form(
@@ -97,7 +111,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 mac = str(info.get("mac") or "").strip().upper()
                 model = str(info.get("model") or "").strip()
-                if not mac or not model.upper().startswith(CT_MODEL_PREFIX):
+                if not mac or not is_ct_model(model):
                     errors["base"] = "invalid_response"
                 else:
                     return await self._async_create_ct_entry(
@@ -203,7 +217,30 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
-        """Handle only storage announcements and update changed addresses."""
+        """Handle supported storage and CT announcements."""
+        if is_ct_service(discovery_info.name, discovery_info.type):
+            port = (
+                discovery_info.port
+                if discovery_info.type == "_http._tcp.local."
+                else DEFAULT_CT_PORT
+            )
+            if port is None:
+                return self.async_abort(reason="not_supported")
+            try:
+                info = await ElecwayCtClient(
+                    async_get_clientsession(self.hass), discovery_info.host, port
+                ).async_get_device_info()
+            except (ElecwayCtConnectionError, ElecwayCtApiError):
+                return self.async_abort(reason="cannot_connect")
+            mac = str(info.get("mac") or "").strip().upper()
+            if not mac or not is_ct_model(str(info.get("model") or "")):
+                return self.async_abort(reason="not_supported")
+            await self.async_set_unique_id(f"ct_{mac}")
+            self._abort_if_unique_id_configured(
+                updates={CONF_HOST: discovery_info.host, CONF_PORT: port}
+            )
+            self._ct_pending = {"info": info, "host": discovery_info.host, "port": port}
+            return await self.async_step_ct_confirm()
         if not (serial := storage_serial_number(discovery_info.name)):
             return self.async_abort(reason="not_supported")
         if discovery_info.port is None:
@@ -215,6 +252,20 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery = discovery_info
         self.context["title_placeholders"] = {"serial_number": serial}
         return await self.async_step_confirm()
+
+    async def async_step_ct_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before adding a CT found on the local network."""
+        data = self._ct_pending
+        mac = str(data["info"]["mac"]).strip().upper()
+        self.context["title_placeholders"] = {"serial_number": mac}
+        if user_input is not None:
+            return await self._async_create_ct_entry(mac, data["info"], data["host"], data["port"])
+        return self.async_show_form(
+            step_id="ct_confirm",
+            description_placeholders={"mac": mac, "host": data["host"]},
+        )
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
