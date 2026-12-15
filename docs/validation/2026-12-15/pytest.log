@@ -1,0 +1,13 @@
+..............................................xx...                      [100%]
+=============================== warnings summary ===============================
+venv/lib/python3.14/site-packages/homeassistant/components/http/server.py:223
+  /review/venv/lib/python3.14/site-packages/homeassistant/components/http/server.py:223: DeprecationWarning: Inheritance class HomeAssistantApplication from web.Application is discouraged
+    class HomeAssistantApplication(web.Application):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+--------------------------- snapshot report summary ----------------------------
+20 snapshots passed.
+=========================== short test summary info ============================
+XFAIL tests/test_review_regressions.py::test_identity_change_without_failed_poll - P1: identity is cached indefinitely after successful requests
+XFAIL tests/test_review_regressions.py::test_wifi_null_then_ready - P2: unchanged key set skips creation after wifi null becomes a dict
+49 passed, 2 xfailed, 1 warning in 20.06s
