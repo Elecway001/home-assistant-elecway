@@ -25,7 +25,7 @@
   "requirements": [
     "aioelecway==0.1.1"
   ],
-  "version": "1.1.0",
+  "version": "1.2.3",
   "zeroconf": [
     {
       "name": "ewayenergystorage-*",
@@ -54,6 +54,10 @@
     {
       "name": "elecway-3ct*",
       "type": "_etc._udp.local."
+    },
+    {
+      "name": "ewayplug-*",
+      "type": "_http._tcp.local."
     }
   ]
 }

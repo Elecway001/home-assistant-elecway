@@ -106,3 +106,9 @@ def mock_ct_mdns_discovery():
     """Keep CT discovery unit tests off the real multicast network."""
     with patch("custom_components.elecway.config_flow.async_discover_ct_mdns", return_value={}) as mock:
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def mock_plug_mdns_discovery():
+    with patch("custom_components.elecway.config_flow.async_discover_plugs", return_value={}) as mock:
+        yield mock

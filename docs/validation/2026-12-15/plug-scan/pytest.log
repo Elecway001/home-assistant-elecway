@@ -1,0 +1,19 @@
+HA_VERSION=2026.12.2
+........................................................................ [ 69%]
+..........................xx...                                          [100%]
+=============================== warnings summary ===============================
+venv/lib/python3.14/site-packages/_pytest/config/__init__.py:1309
+  /review/venv/lib/python3.14/site-packages/_pytest/config/__init__.py:1309: PytestAssertRewriteWarning: Module already imported so cannot be rewritten; anyio
+    self._mark_plugins_for_rewrite(hook, disable_autoload)
+
+../usr/src/homeassistant/homeassistant/components/http/server.py:249
+  /usr/src/homeassistant/homeassistant/components/http/server.py:249: DeprecationWarning: Inheritance class HomeAssistantApplication from web.Application is discouraged
+    class HomeAssistantApplication(web.Application):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+--------------------------- snapshot report summary ----------------------------
+20 snapshots passed.
+=========================== short test summary info ============================
+XFAIL tests/test_review_regressions.py::test_identity_change_without_failed_poll - P1: identity is cached indefinitely after successful requests
+XFAIL tests/test_review_regressions.py::test_wifi_null_then_ready - P2: unchanged key set skips creation after wifi null becomes a dict
+101 passed, 2 xfailed, 2 warnings in 20.20s

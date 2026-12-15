@@ -2,15 +2,17 @@
   "config": {
     "abort": {
       "already_configured": "Device is already configured",
-      "not_supported": "This discovery is not a supported Elecway storage device or CT meter.",
-      "cannot_connect": "Unable to verify the discovered CT meter over HTTP."
+      "not_supported": "This is not a supported Elecway storage device, CT meter or plug.",
+      "cannot_connect": "Unable to verify the discovered device over HTTP."
     },
     "error": {
       "cannot_connect": "Failed to connect",
       "unknown": "Unexpected error",
       "invalid_response": "The device did not return valid Elecway CT meter information",
       "invalid_subnet": "Invalid IPv4 subnet. Use CIDR notation such as 10.100.200.0/23 or a single IP address.",
-      "no_devices_found": "No unconfigured Elecway CT meters were found in that subnet."
+      "no_devices_found": "No unconfigured Elecway CT meters were found in that subnet.",
+      "invalid_serial": "Enter the unique serial from the plug label or EwayPlug mDNS name.",
+      "no_plugs_found": "No unconfigured Elecway plugs were found in that subnet."
     },
     "flow_title": "Elecway {serial_number}",
     "step": {
@@ -22,9 +24,9 @@
           "device": "Device"
         },
         "data_description": {
-          "device": "The storage device or CT meter to add to Home Assistant."
+          "device": "The storage device, CT meter or plug to add to Home Assistant."
         },
-        "description": "Select a discovered Elecway storage device or CT meter on your local network. You can also scan a subnet or enter a CT meter IP address."
+        "description": "Select a discovered Elecway storage device, CT meter or plug. You can also add a device manually."
       },
       "ct": {
         "title": "Connect an Elecway CT meter",
@@ -51,6 +53,32 @@
       "ct_confirm": {
         "title": "Discovered Elecway CT meter",
         "description": "Set up Elecway CT {mac} at {host}?"
+      },
+      "plug": {
+        "title": "Connect an Elecway plug",
+        "description": "Enter the IP address of the Elecway plug. The HTTP port defaults to 80.",
+        "data": {
+          "host": "Host",
+          "port": "HTTP port"
+        }
+      },
+      "plug_confirm": {
+        "title": "Discovered Elecway plug",
+        "description": "Add the Elecway plug at {host}?"
+      },
+      "plug_scan": {
+        "title": "Search for Elecway plugs",
+        "description": "Enter an IPv4 subnet (for example 10.100.200.0/23, max 1024 hosts) or a single IP. This search uses HTTP and does not require mDNS.",
+        "data": {
+          "subnet": "Subnet (CIDR) or IP"
+        }
+      },
+      "plug_select": {
+        "title": "Select an Elecway plug",
+        "description": "Choose the plug found by HTTP network scan.",
+        "data": {
+          "device": "Plug"
+        }
       }
     }
   },

@@ -31,3 +31,14 @@ CT_MDNS_SERVICE_TYPES = ("_etc._udp.local.", "_http._tcp.local.")
 CT_MDNS_NAME_PREFIXES = ("ewayct-", "elecway-ct", "elecway-3ct")
 CT_RPC_GET_DEVICE_INFO = "Shelly.GetDeviceInfo"
 CT_RPC_GET_STATUS = "Shelly.GetStatus"
+
+DEVICE_TYPE_PLUG = "plug"
+PLUG_MANUAL_OPTION = "__elecway_plug_manual__"
+CONF_SERIAL = "serial"
+CONF_SERVICE_NAME = "service_name"
+PLUG_SERVICE_PREFIX = "EwayPlug-"
+PLUG_PLACEHOLDER_MAC = "F008D1D8B8B8"
+
+PLUG_SCAN_OPTION = "__elecway_plug_scan__"
+
+CONF_IDENTITY_SOURCE = "identity_source"

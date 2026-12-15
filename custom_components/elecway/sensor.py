@@ -125,6 +125,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Create sensors for storage devices or CT meters."""
+    from .const import CONF_DEVICE_TYPE, DEVICE_TYPE_PLUG
+    if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG:
+        from .plug_sensor import async_setup_plug_sensors
+        async_setup_plug_sensors(entry.runtime_data, async_add_entities)
+        return
     if isinstance(entry.runtime_data, ElecwayCtCoordinator):
         async_setup_ct_entry(entry.runtime_data, entry, async_add_entities)
         return

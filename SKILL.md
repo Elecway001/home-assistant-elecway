@@ -74,3 +74,28 @@ Key tests:
 - `tests/test_ct_single_phase.py` covers both model prefixes, GET fallback, discovery, real HTTP config/setup/entity values, offline recovery, temperature, rejection of SPSW switches, timeout, and unchanged three-phase POST behavior.
 
 - CT mDNS discovery: browse `_http._tcp.local.` and `_etc._udp.local.` on HA's shared Zeroconf instance, matching `EwayCT-*`, `elecway-ct*` and `elecway-3ct*` names case-insensitively. Model/MAC are verified via HTTP, not parsed from the service name (including repeated service suffixes). Use the HTTP SRV port for `_http`; use HTTP port 80 for `_etc` even when it advertises UDP 3333. User setup lists CT and storage concurrently; zeroconf notifications and list selection require CT confirmation and deduplicate by MAC.
+
+## BL0942 plug firmware
+
+- Firmware reference: Net_SW_C3_Model-V16_19_led_bl0942_export/Net_SW_C3_Model-V16_19_led. Do not treat the aggregate Shelly.GetStatus placeholders as measurements.
+- Discover `EwayPlug-*._http._tcp.local.`, resolve its HTTP port, verify SPSW-* or ELECWAY-PLUG* via actual Switch.GetStatus output/voltage/current/apower fields. Storage, CT and plug discovery run concurrently in the same picker; zeroconf requires confirmation.
+- Unique identity is plug_<serial>, not the hardcoded F008D1D8B8B8 MAC. Manual setup also requires the serial. Before a legacy relay command, verify its exact mDNS service resolves to the configured host/port; if verification fails, no command is sent. Firmware with distinct MACs is rechecked before commands.
+- GET Switch.Set?id=0&on=true/false controls the relay. Serialize commands, require a boolean was_on acknowledgement, refresh real state, and surface failures as HomeAssistantError. Unit/mock HTTP tests may switch; real hardware verification stays read-only unless explicitly authorized.
+- Switch.GetStatus energy aenergy.total/ret_aenergy.total is already kWh (firmware divides its 0.01 kWh counters by 100). Optional pf can disappear at zero; keep the entity and report unknown. Platforms are sensor+switch only for plug entries.
+- Tests: tests/test_plug.py for protocol, discovery, flows, sensors, multi-device identity, command success/failure and identity blocking; tests/test_live_plug.py is opt-in with ELECWAY_LIVE_PLUG=1 and performs no real Switch.Set calls.
+
+- Plug HTTP subnet scan: PLUG_SCAN_OPTION -> plug_scan -> plug_select -> plug_serial (when no mDNS identity is known) -> plug_confirm. Reuse parse_scan_subnet limits, probe actual plug RPC under per-host timeout and concurrency limit. Keep results keyed by IP, never shared placeholder MAC. HTTP cannot recover the product serial on this firmware; request it rather than inventing an IP-based identity. Configured plug IPs are filtered, and the existing final serial guard deduplicates entries. This does not bypass legacy mDNS verification before relay commands.
+
+## Plug IP-only setup (1.2.1)
+
+- Manual and scan flows no longer request CONF_SERIAL. Port defaults to 80. Identity resolution preserves existing entries, then uses a known mDNS serial, a non-placeholder unique MAC, or a SHA256-derived host/port endpoint ID. Never use the shared firmware MAC as a unique key.
+- CONF_SERIAL remains the internal persisted identifier for schema compatibility; CONF_IDENTITY_SOURCE distinguishes mdns/mac/address. Do not expose address/MAC identifiers as actual product serial numbers. New address-bound entries use the IP in the device title. Duplicate endpoints are rejected even when discovery sources differ.
+- Existing mdns entries retain strict mDNS verification before relay commands. Address-bound legacy entries intentionally target the configured endpoint, recheck HTTP identity and valid Switch status, and do not require multicast to operate. With placeholder MAC firmware, a changed DHCP address cannot be linked to the same physical plug automatically; maintain a stable address.
+- Tests cover IP-only form/default port, no serial step after scan, address identity separation, endpoint deduplication, and mocked legacy relay control without mDNS. Live tests stay read-only.
+
+## Plug review fixes (1.2.3)
+
+- normalize_plug_mac is shared by identity matching, entry creation and coordinator checks; separators/case do not change identity and malformed values are not hardware identities.
+- A valid non-placeholder MAC correlates existing entries before endpoint/mDNS matching. Use the same resolver in manual, picker and zeroconf paths, preserving existing unique IDs across address/discovery changes. Placeholder MACs are never correlated across devices.
+- Legacy mDNS-identity entries check the serial endpoint before accepting every status update as well as before relay commands; failed resolution/mismatch leaves the last data intact and reports unavailable. Address-bound IP-only entries retain their explicit endpoint semantics without requiring multicast.
+- tests/test_plug_review_regressions.py covers reconnection identity rejection, MAC formats, cross-source/IP dedup, and actual confirmation rendering for manual+scan and mdns/mac/address with current translations and cached old {serial}/{host} text. Synthetic identifiers must not appear in user text.

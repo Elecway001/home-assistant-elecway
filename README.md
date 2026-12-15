@@ -1,6 +1,6 @@
 # Elecway for Home Assistant
 
-Monitor [Elecway](https://www.elecway.com) devices over your local network. The integration supports Elecway energy storage systems (local WebSocket telemetry) and Elecway CT meters (local HTTP JSON-RPC). Setup works without an Elecway cloud account.
+Monitor [Elecway](https://www.elecway.com) devices over your local network. The integration supports Elecway energy storage systems (local WebSocket telemetry) and Elecway CT meters (local HTTP JSON-RPC). It also supports the BL0942 Elecway plug firmware over local GET RPC. Setup works without an Elecway cloud account.
 
 ## Requirements
 
@@ -22,6 +22,8 @@ Monitor [Elecway](https://www.elecway.com) devices over your local network. The 
 After installation, go to **Settings → Devices & services → Add integration** and select **Elecway**.
 
 - **Energy storage**: select your discovered device by serial number and address, then confirm. Home Assistant waits for a valid device report before completing setup.
+- **Plug (scan network)**: select **Elecway plug (scan network)**, enter an IPv4 subnet or a single IP, select a detected plug and confirm. The HTTP scan works without mDNS; it is limited to 1024 hosts. Device identity is handled automatically; no serial input is required.
+- **Plug**: select the discovered `EwayPlug-<serial>` device and confirm. Manual setup requires only the IP address; HTTP port defaults to 80. Plug relay control and measurements use GET `Switch.Set?id=0&on=true/false` and `Switch.GetStatus?id=0`, not aggregate placeholder telemetry.
 - **CT meter (automatic discovery)**: CT announcements such as `EwayCT-*._http._tcp.local.` or `EwayCT-*._etc._udp.local.` appear in the same device list as storage devices. Select the CT and confirm. Home Assistant also shows a discovery card when the service is announced. The device is verified using its HTTP model, MAC and metering interfaces. UDP service port 3333 is not used for HTTP; the HTTP port defaults to 80. This needs mDNS reachability, usually on the same LAN.
 - **CT meter (scan network)**: select **Elecway CT meter (scan network)**, enter an IPv4 subnet in CIDR notation (for example `10.100.200.0/23`, max 1024 hosts / `/22`, or a single IP), then select the discovered CT meter.
 - **CT meter (manual IP)**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls every 5 seconds. Three-phase meters use `Shelly.GetStatus`; single-channel meters use `EM1.GetStatus?id=0` and `EM1Data.GetStatus?id=0`.
@@ -72,6 +74,12 @@ The CT meter integration exposes sensors for `em:0` and `em:1` (three phases eac
 Single-channel C3 CT meters expose voltage, current, signed active power, apparent power, power factor, frequency, and import/export energy (already in kWh). Temperature appears only when reported by EM1. This firmware's aggregate `Shelly.GetStatus` contains placeholder diagnostics, so those values are not exposed. It uses GET `/rpc/<method>` with raw JSON responses; no firmware model change is required for legacy `SPSW-*` CT devices.
 
 Three-phase CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so the ambiguous Free Filesystem entity is intentionally not exposed.
+
+### Plug sensors and relay
+
+The BL0942 plug exposes one outlet switch and eight sensors: voltage (V), current (A), power (W), power factor, frequency (Hz), import/export energy (kWh), and temperature (°C). Energy is already converted to kWh by this firmware. Missing fields remain unknown; in particular, firmware may omit power factor at zero. Successful relay commands refresh actual status; command failures do not optimistically change the displayed state.
+
+This firmware reports a fixed placeholder MAC (`F008D1D8B8B8`). The integration automatically uses a known mDNS serial, a real unique MAC, or an address-bound identifier for older firmware. Users do not enter a serial. Address-bound entries target the configured IP and port, so keep that address stable; changing the address cannot be recognized as the same physical legacy plug. Synthetic address identifiers are not exposed as product serial numbers. Existing serial-based entries keep their identities and verify their mDNS endpoint before accepting readings and before commands. Valid independent MACs are normalized and used to correlate existing devices across address or discovery-method changes. Address-bound entries recheck the saved HTTP identity and actual plug status before commands; unique-MAC entries verify the saved MAC.
 
 ## Troubleshooting
 

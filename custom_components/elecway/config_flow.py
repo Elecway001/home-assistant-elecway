@@ -13,6 +13,13 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import (
+    CONF_IDENTITY_SOURCE,
+    PLUG_PLACEHOLDER_MAC,
+    CONF_SERIAL,
+    CONF_SERVICE_NAME,
+    DEVICE_TYPE_PLUG,
+    PLUG_MANUAL_OPTION,
+    PLUG_SCAN_OPTION,
     CONF_DEVICE_ID,
     CONF_DEVICE_TYPE,
     CONF_FW_ID,
@@ -29,6 +36,8 @@ from .const import (
 from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError, is_ct_model
 from .ct_discovery import async_discover_ct, async_discover_ct_mdns, is_ct_service, parse_scan_subnet
 from .discovery import async_discover, storage_serial_number
+from .plug_api import ElecwayPlugClient, ElecwayPlugError, normalize_plug_mac
+from .plug_discovery import async_discover_plugs, async_scan_plugs, plug_serial_number
 
 
 class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -42,6 +51,9 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery: ZeroconfServiceInfo
         self._ct_devices: dict[str, dict[str, Any]] = {}
         self._ct_pending: dict[str, Any] = {}
+        self._plug_devices: dict[str, dict[str, Any]] = {}
+        self._plug_pending: dict[str, Any] = {}
+        self._plug_scan_devices: dict[str, dict[str, Any]] = {}
 
     @override
     async def async_step_user(
@@ -50,6 +62,13 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         """Select a discovered storage device or add a CT meter manually."""
         if user_input is not None:
             selected = user_input[CONF_DEVICE]
+            if selected == PLUG_SCAN_OPTION:
+                return await self.async_step_plug_scan()
+            if selected == PLUG_MANUAL_OPTION:
+                return await self.async_step_plug()
+            if selected in self._plug_devices:
+                self._plug_pending = self._async_plug_identity(self._plug_devices[selected])
+                return await self.async_step_plug_confirm()
             if selected == CT_MANUAL_OPTION:
                 return await self.async_step_ct()
             if selected == CT_SCAN_OPTION:
@@ -60,8 +79,8 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_zeroconf(self._devices[selected])
 
         configured = self._async_current_ids(include_ignore=False)
-        storage_devices, ct_devices = await asyncio.gather(
-            async_discover(self.hass), async_discover_ct_mdns(self.hass)
+        storage_devices, ct_devices, plug_devices = await asyncio.gather(
+            async_discover(self.hass), async_discover_ct_mdns(self.hass), async_discover_plugs(self.hass)
         )
         self._devices = {
             serial: info
@@ -79,6 +98,17 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             mac: f"Elecway CT {mac} ({data['host']})"
             for mac, data in self._ct_devices.items()
         })
+        self._plug_devices = {}
+        for serial, data in plug_devices.items():
+            candidate = self._async_plug_identity({**data, "serial": serial,
+                                                  CONF_IDENTITY_SOURCE: "mdns"})
+            key = f"plug_{candidate['serial']}"
+            if key not in configured:
+                self._plug_devices[key] = candidate
+        options.update({key: f"Elecway Plug {data['serial']} ({data['host']})"
+                        for key, data in self._plug_devices.items()})
+        options[PLUG_SCAN_OPTION] = "Elecway plug (scan network)"
+        options[PLUG_MANUAL_OPTION] = "Elecway plug (manual IP)"
         options[CT_SCAN_OPTION] = "Elecway CT meter (scan network)"
         options[CT_MANUAL_OPTION] = "Elecway CT meter (manual IP)"
         return self.async_show_form(
@@ -218,6 +248,20 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle supported storage and CT announcements."""
+        if discovery_info.type == "_http._tcp.local." and (serial := plug_serial_number(discovery_info.name)):
+            if discovery_info.port is None:
+                return self.async_abort(reason="not_supported")
+            try:
+                info = await ElecwayPlugClient(async_get_clientsession(self.hass), discovery_info.host, discovery_info.port).async_get_device_info()
+            except ElecwayPlugError:
+                return self.async_abort(reason="cannot_connect")
+            self._plug_pending = self._async_plug_identity({
+                "info": info, "host": discovery_info.host, "port": discovery_info.port,
+                "serial": serial, "service_name": discovery_info.name, CONF_IDENTITY_SOURCE: "mdns",
+            })
+            await self.async_set_unique_id(f"plug_{self._plug_pending['serial']}")
+            self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.host, CONF_PORT: discovery_info.port})
+            return await self.async_step_plug_confirm()
         if is_ct_service(discovery_info.name, discovery_info.type):
             port = (
                 discovery_info.port
@@ -252,6 +296,125 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery = discovery_info
         self.context["title_placeholders"] = {"serial_number": serial}
         return await self.async_step_confirm()
+
+    async def async_step_plug_scan(self, user_input=None) -> ConfigFlowResult:
+        """Scan a subnet using read-only HTTP, independent of mDNS."""
+        errors = {}
+        subnet = ""
+        if user_input is not None:
+            subnet = str(user_input.get(CONF_SUBNET, "")).strip()
+            try:
+                hosts = parse_scan_subnet(subnet)
+            except ValueError:
+                errors["base"] = "invalid_subnet"
+            else:
+                devices = await async_scan_plugs(async_get_clientsession(self.hass), hosts)
+                configured_hosts = {
+                    entry.data.get(CONF_HOST)
+                    for entry in self.hass.config_entries.async_entries(DOMAIN)
+                    if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
+                }
+                self._plug_scan_devices = {
+                    host: data for host, data in devices.items() if host not in configured_hosts
+                }
+                if self._plug_scan_devices:
+                    return await self.async_step_plug_select()
+                errors["base"] = "no_plugs_found"
+        return self.async_show_form(step_id="plug_scan", data_schema=vol.Schema({
+            vol.Required(CONF_SUBNET, default=subnet): str,
+        }), errors=errors)
+
+    async def async_step_plug_select(self, user_input=None) -> ConfigFlowResult:
+        if user_input is not None:
+            host = str(user_input[CONF_DEVICE])
+            if host in self._plug_scan_devices:
+                self._plug_pending = dict(self._plug_scan_devices[host])
+                self._plug_pending = self._async_plug_identity(self._plug_pending)
+                return await self.async_step_plug_confirm()
+        options = {host: f"{data['info']['model']} ({host})"
+                   for host, data in self._plug_scan_devices.items()}
+        return self.async_show_form(step_id="plug_select", data_schema=probatio.Schema({
+            probatio.Required(CONF_DEVICE): probatio.In(options),
+        }))
+
+    def _async_plug_identity(self, data):
+        """Use available identity without requiring a serial from the user."""
+        host, port = data["host"], data["port"]
+        mac = normalize_plug_mac(data["info"].get("mac"))
+        entries = [entry for entry in self.hass.config_entries.async_entries(DOMAIN)
+                   if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG]
+        # Correlate a real hardware MAC across addresses and discovery sources.
+        # Never correlate the shared firmware placeholder MAC.
+        match = None
+        if mac and mac != PLUG_PLACEHOLDER_MAC:
+            match = next((entry for entry in entries
+                          if normalize_plug_mac(entry.data.get(CONF_MAC)) == mac), None)
+        if match is None:
+            match = next((entry for entry in entries if entry.data.get(CONF_HOST) == host
+                          and entry.data.get(CONF_PORT) == port), None)
+        if match is not None:
+            return {**data, "serial": match.data[CONF_SERIAL],
+                    "service_name": match.data.get(CONF_SERVICE_NAME, ""),
+                    CONF_IDENTITY_SOURCE: match.data.get(CONF_IDENTITY_SOURCE, "mdns")}
+        if data.get("serial") and data.get("service_name"):
+            return {**data, CONF_IDENTITY_SOURCE: data.get(CONF_IDENTITY_SOURCE, "mdns")}
+        known = next((item for item in self._plug_devices.values()
+                      if item["host"] == host and item["port"] == port), None)
+        if known is not None:
+            return {**data, "serial": known["serial"], "service_name": known["service_name"],
+                    CONF_IDENTITY_SOURCE: "mdns"}
+        if mac and mac != PLUG_PLACEHOLDER_MAC:
+            identity, source = f"mac_{mac}", "mac"
+        else:
+            # Keep placeholder-MAC devices separate. This is an endpoint ID,
+            # never presented as the product's actual serial number.
+            import hashlib
+            identity = "address_" + hashlib.sha256(f"{host.lower()}:{port}".encode()).hexdigest()[:24]
+            source = "address"
+        return {**data, "serial": identity, "service_name": "", CONF_IDENTITY_SOURCE: source}
+
+    async def async_step_plug(self, user_input=None) -> ConfigFlowResult:
+        """Add a plug with just its IP; HTTP port defaults to 80."""
+        errors = {}
+        if user_input is not None:
+            host = str(user_input[CONF_HOST]).strip()
+            port = int(user_input.get(CONF_PORT, 80))
+            try:
+                info = await ElecwayPlugClient(async_get_clientsession(self.hass), host, port).async_get_device_info()
+            except ElecwayPlugError:
+                errors["base"] = "cannot_connect"
+            else:
+                self._plug_pending = self._async_plug_identity({"info": info, "host": host, "port": port})
+                return await self.async_step_plug_confirm()
+        return self.async_show_form(step_id="plug", data_schema=vol.Schema({
+            vol.Required(CONF_HOST): str,
+            vol.Required(CONF_PORT, default=80): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+        }), errors=errors)
+
+    async def async_step_plug_confirm(self, user_input=None) -> ConfigFlowResult:
+        data = self._plug_pending
+        serial = data["serial"]
+        label = serial if data.get(CONF_IDENTITY_SOURCE, "mdns") == "mdns" else data["host"]
+        self.context["title_placeholders"] = {"serial_number": label}
+        if user_input is None:
+            # Older frontend translation caches still reference {serial}.
+            # Supply a display label, never the synthetic endpoint identifier.
+            return self.async_show_form(step_id="plug_confirm", description_placeholders={
+                "host": data["host"], "serial": label,
+            })
+        await self.async_set_unique_id(f"plug_{serial}")
+        self._abort_if_unique_id_configured(updates={CONF_HOST: data["host"], CONF_PORT: data["port"]})
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            if (entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_PLUG
+                and entry.data.get(CONF_HOST) == data["host"] and entry.data.get(CONF_PORT) == data["port"]):
+                return self.async_abort(reason="already_configured")
+        label = serial if data.get(CONF_IDENTITY_SOURCE, "mdns") == "mdns" else data["host"]
+        return self.async_create_entry(title=f"Elecway Plug {label}", data={
+            CONF_DEVICE_TYPE: DEVICE_TYPE_PLUG, CONF_HOST: data["host"], CONF_PORT: data["port"],
+            CONF_SERIAL: serial, CONF_SERVICE_NAME: data["service_name"],
+            CONF_IDENTITY_SOURCE: data.get(CONF_IDENTITY_SOURCE, "mdns"), CONF_MAC: normalize_plug_mac(data["info"].get("mac")) or "",
+            CONF_MODEL: data["info"]["model"],
+        })
 
     async def async_step_ct_confirm(
         self, user_input: dict[str, Any] | None = None
