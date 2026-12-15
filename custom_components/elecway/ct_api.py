@@ -42,6 +42,7 @@ class ElecwayCtClient:
         self,
         method: str,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """Call an RPC method and return its result object."""
         self._request_id += 1
@@ -53,7 +54,9 @@ class ElecwayCtClient:
             async with self._session.post(
                 self._url,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=CT_API_TIMEOUT),
+                timeout=aiohttp.ClientTimeout(
+                    total=CT_API_TIMEOUT if timeout is None else timeout
+                ),
             ) as response:
                 if response.status != 200:
                     raise ElecwayCtConnectionError(
@@ -84,9 +87,9 @@ class ElecwayCtClient:
             raise ElecwayCtApiError(f"{method}: missing result object")
         return result
 
-    async def async_get_device_info(self) -> dict[str, Any]:
+    async def async_get_device_info(self, timeout: float | None = None) -> dict[str, Any]:
         """Fetch device information."""
-        return await self.async_call(CT_RPC_GET_DEVICE_INFO)
+        return await self.async_call(CT_RPC_GET_DEVICE_INFO, timeout=timeout)
 
     async def async_get_status(self) -> dict[str, Any]:
         """Fetch current device status."""

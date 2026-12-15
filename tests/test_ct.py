@@ -16,8 +16,10 @@ from custom_components.elecway.const import (
     CONF_DEVICE_TYPE,
     CONF_FW_ID,
     CONF_MAC,
+    CONF_SUBNET,
     CONF_SW_VERSION,
     CT_MANUAL_OPTION,
+    CT_SCAN_OPTION,
     DEVICE_TYPE_CT,
 )
 from custom_components.elecway.ct_api import (
@@ -382,4 +384,91 @@ async def test_ct_late_component_registers_entity(
     temperature = hass.states.get("sensor.elecway_ct_aabbccddeeff_temperature")
     assert temperature is not None and temperature.state == "36.5"
     assert len(er.async_entries_for_config_entry(entity_registry, ct_entry.entry_id)) == 76
+
+async def test_ct_scan_success(
+    hass: HomeAssistant,
+    mock_discover: AsyncMock,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Scan a subnet, list found CT meters and add the selected one."""
+    scan_mock = AsyncMock(
+        return_value={
+            MAC: {"info": INFO, "host": "192.0.2.30", "port": 80}
+        }
+    )
+    with patch(
+        "custom_components.elecway.config_flow.async_discover_ct", scan_mock
+    ):
+        result = await hass.config_entries.flow.async_init(
+            "elecway", context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"device": CT_SCAN_OPTION}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "ct_scan"
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SUBNET: "10.100.200.0/23"}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "ct_select"
+        assert scan_mock.await_count == 1
+        assert len(scan_mock.await_args.args[1]) == 510
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"device": MAC}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == f"ct_{MAC}"
+    assert result["result"].data[CONF_DEVICE_TYPE] == DEVICE_TYPE_CT
+    assert result["result"].data[CONF_HOST] == "192.0.2.30"
+    assert result["result"].data[CONF_MAC] == MAC
+
+
+@pytest.mark.parametrize("subnet", ["not-a-subnet", "10.0.0.0/8", ""])
+async def test_ct_scan_invalid_subnet(
+    hass: HomeAssistant,
+    mock_discover: AsyncMock,
+    subnet: str,
+) -> None:
+    """Reject invalid or overly large scan subnets."""
+    result = await hass.config_entries.flow.async_init(
+        "elecway", context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"device": CT_SCAN_OPTION}
+    )
+    scan_mock = AsyncMock()
+    with patch(
+        "custom_components.elecway.config_flow.async_discover_ct", scan_mock
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SUBNET: subnet}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ct_scan"
+    assert result["errors"] == {"base": "invalid_subnet"}
+    scan_mock.assert_not_awaited()
+
+
+async def test_ct_scan_no_devices(
+    hass: HomeAssistant,
+    mock_discover: AsyncMock,
+) -> None:
+    """Report when the scanned subnet has no unconfigured CT meters."""
+    result = await hass.config_entries.flow.async_init(
+        "elecway", context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"device": CT_SCAN_OPTION}
+    )
+    with patch(
+        "custom_components.elecway.config_flow.async_discover_ct",
+        AsyncMock(return_value={}),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_SUBNET: "192.0.2.0/30"}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ct_scan"
+    assert result["errors"] == {"base": "no_devices_found"}
 

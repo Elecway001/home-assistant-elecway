@@ -16,15 +16,18 @@ from .const import (
     CONF_DEVICE_TYPE,
     CONF_FW_ID,
     CONF_MAC,
+    CONF_SUBNET,
     CONF_SW_VERSION,
     CT_MANUAL_OPTION,
     CT_MODEL_PREFIX,
+    CT_SCAN_OPTION,
     DEFAULT_CT_PORT,
     DEVICE_TYPE_CT,
     DOMAIN,
     LOGGER,
 )
 from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError
+from .ct_discovery import async_discover_ct, parse_scan_subnet
 from .discovery import async_discover, storage_serial_number
 
 
@@ -37,6 +40,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize discovery state."""
         self._devices: dict[str, ZeroconfServiceInfo] = {}
         self._discovery: ZeroconfServiceInfo
+        self._ct_devices: dict[str, dict[str, Any]] = {}
 
     @override
     async def async_step_user(
@@ -47,6 +51,8 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             selected = user_input[CONF_DEVICE]
             if selected == CT_MANUAL_OPTION:
                 return await self.async_step_ct()
+            if selected == CT_SCAN_OPTION:
+                return await self.async_step_ct_scan()
             return await self.async_step_zeroconf(self._devices[selected])
 
         configured = self._async_current_ids(include_ignore=False)
@@ -59,6 +65,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             serial: f"{serial} ({info.host})"
             for serial, info in self._devices.items()
         }
+        options[CT_SCAN_OPTION] = "Elecway CT meter (scan network)"
         options[CT_MANUAL_OPTION] = "Elecway CT meter (manual IP)"
         return self.async_show_form(
             step_id="user",
@@ -93,22 +100,8 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 if not mac or not model.upper().startswith(CT_MODEL_PREFIX):
                     errors["base"] = "invalid_response"
                 else:
-                    await self.async_set_unique_id(f"ct_{mac}")
-                    self._abort_if_unique_id_configured(
-                        updates={CONF_HOST: host, CONF_PORT: port}
-                    )
-                    return self.async_create_entry(
-                        title=f"Elecway CT {mac}",
-                        data={
-                            CONF_DEVICE_TYPE: DEVICE_TYPE_CT,
-                            CONF_HOST: host,
-                            CONF_PORT: port,
-                            CONF_MAC: mac,
-                            CONF_MODEL: model,
-                            CONF_DEVICE_ID: str(info.get("id") or ""),
-                            CONF_SW_VERSION: str(info.get("ver") or ""),
-                            CONF_FW_ID: str(info.get("fw_id") or ""),
-                        },
+                    return await self._async_create_ct_entry(
+                        mac, info, host, port
                     )
 
         return self.async_show_form(
@@ -122,6 +115,88 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+        )
+
+    async def _async_create_ct_entry(
+        self, mac: str, info: dict[str, Any], host: str, port: int
+    ) -> ConfigFlowResult:
+        """Create a CT meter config entry after identity validation."""
+        await self.async_set_unique_id(f"ct_{mac}")
+        self._abort_if_unique_id_configured(
+            updates={CONF_HOST: host, CONF_PORT: port}
+        )
+        return self.async_create_entry(
+            title=f"Elecway CT {mac}",
+            data={
+                CONF_DEVICE_TYPE: DEVICE_TYPE_CT,
+                CONF_HOST: host,
+                CONF_PORT: port,
+                CONF_MAC: mac,
+                CONF_MODEL: str(info.get("model") or "").strip(),
+                CONF_DEVICE_ID: str(info.get("id") or ""),
+                CONF_SW_VERSION: str(info.get("ver") or ""),
+                CONF_FW_ID: str(info.get("fw_id") or ""),
+            },
+        )
+
+    async def async_step_ct_scan(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Scan an IPv4 subnet for Elecway CT meters."""
+        errors: dict[str, str] = {}
+        default_subnet = ""
+        if user_input is not None:
+            default_subnet = str(user_input.get(CONF_SUBNET, "")).strip()
+            try:
+                hosts = parse_scan_subnet(default_subnet)
+            except ValueError:
+                errors["base"] = "invalid_subnet"
+            else:
+                devices = await async_discover_ct(
+                    async_get_clientsession(self.hass), hosts
+                )
+                configured = self._async_current_ids(include_ignore=False)
+                self._ct_devices = {
+                    mac: data
+                    for mac, data in devices.items()
+                    if f"ct_{mac}" not in configured
+                }
+                if not self._ct_devices:
+                    errors["base"] = "no_devices_found"
+                else:
+                    return await self.async_step_ct_select()
+
+        return self.async_show_form(
+            step_id="ct_scan",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_SUBNET, default=default_subnet): str}
+            ),
+            errors=errors,
+        )
+
+    async def async_step_ct_select(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select a CT meter found by subnet scan."""
+        if user_input is not None:
+            mac = str(user_input[CONF_DEVICE])
+            data = self._ct_devices.get(mac)
+            if data is not None:
+                return await self._async_create_ct_entry(
+                    mac, data["info"], data["host"], data["port"]
+                )
+        options = {
+            mac: (
+                f"{data['info'].get('id') or data['info'].get('model') or 'Elecway CT'}"
+                f" ({data['host']})"
+            )
+            for mac, data in self._ct_devices.items()
+        }
+        return self.async_show_form(
+            step_id="ct_select",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_DEVICE): probatio.In(options)}
+            ),
         )
 
     @override

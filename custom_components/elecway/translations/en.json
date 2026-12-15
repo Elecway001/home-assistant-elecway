@@ -7,7 +7,9 @@
     "error": {
       "cannot_connect": "Failed to connect",
       "unknown": "Unexpected error",
-      "invalid_response": "The device did not return valid Elecway CT meter information"
+      "invalid_response": "The device did not return valid Elecway CT meter information",
+      "invalid_subnet": "Invalid IPv4 subnet. Use CIDR notation such as 10.100.200.0/23 or a single IP address.",
+      "no_devices_found": "No unconfigured Elecway CT meters were found in that subnet."
     },
     "flow_title": "Elecway {serial_number}",
     "step": {
@@ -21,7 +23,7 @@
         "data_description": {
           "device": "The storage device to add to Home Assistant."
         },
-        "description": "Select an Elecway energy storage device on your local network, or add an Elecway CT meter manually by IP address."
+        "description": "Select an Elecway energy storage device on your local network, or add an Elecway CT meter by network scan or manual IP address."
       },
       "ct": {
         "title": "Connect an Elecway CT meter",
@@ -29,6 +31,20 @@
         "data": {
           "host": "Host",
           "port": "Port"
+        }
+      },
+      "ct_scan": {
+        "title": "Search for Elecway CT meters",
+        "description": "Enter the IPv4 subnet to scan, for example 10.100.200.0/23 (max 1024 hosts; /22 or smaller) or a single IP address.",
+        "data": {
+          "subnet": "Subnet (CIDR)"
+        }
+      },
+      "ct_select": {
+        "title": "Select an Elecway CT meter",
+        "description": "Choose the discovered CT meter to add to Home Assistant.",
+        "data": {
+          "device": "Device"
         }
       }
     }

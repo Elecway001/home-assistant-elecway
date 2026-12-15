@@ -21,7 +21,8 @@ Monitor [Elecway](https://www.elecway.com) devices over your local network. The 
 After installation, go to **Settings → Devices & services → Add integration** and select **Elecway**.
 
 - **Energy storage**: select your discovered device by serial number and address, then confirm. Home Assistant waits for a valid device report before completing setup.
-- **CT meter**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls `Shelly.GetStatus` every 5 seconds.
+- **CT meter (scan network)**: select **Elecway CT meter (scan network)**, enter an IPv4 subnet in CIDR notation (for example `10.100.200.0/23`, max 1024 hosts / `/22`, or a single IP), then select the discovered ELECWAY-3CT meter.
+- **CT meter (manual IP)**: select **Elecway CT meter (manual IP)**, enter the meter IP address (default port `80`), and submit. The integration validates the device via `Shelly.GetDeviceInfo` and polls `Shelly.GetStatus` every 5 seconds.
 
 If you already use an internal Elecway build with the same domain, keep that deployment and evaluate this release in a separate Home Assistant instance. The internal build has a different configuration and entity schema.
 
@@ -68,7 +69,7 @@ CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmw
 
 ## Troubleshooting
 
-If no storage devices are found, check that the device is powered on and on the same network as Home Assistant. Check that the network allows mDNS and that guest network or access point isolation is disabled for these devices. Devices already configured in Home Assistant are omitted from the selection list. To add a CT meter, use the manual IP option in the same dialog.
+If no storage devices are found, check that the device is powered on and on the same network as Home Assistant. Check that the network allows mDNS and that guest network or access point isolation is disabled for these devices. Devices already configured in Home Assistant are omitted from the selection list. To add a CT meter, use the manual IP option in the same dialog, or use the network scan option with the meter's IPv4 subnet (CIDR).
 
 If setup fails or sensors become unavailable, check the device's network connection and local WebSocket/HTTP RPC support. Once connectivity is restored, allow the integration to reconnect or poll again and receive new measurements. For CT meters, verify that `http://<ip>/rpc` responds to `Shelly.GetDeviceInfo`.
 

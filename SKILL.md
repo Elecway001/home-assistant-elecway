@@ -24,7 +24,8 @@ description: Develop, test, and deploy the Elecway Home Assistant custom integra
 
 ### CT meter (ELECWAY-3CT150, HTTP JSON-RPC)
 
-- Added manually by IP/port in config flow (`device` dropdown option `CT_MANUAL_OPTION` → `async_step_ct`).
+- Config flow user step offers storage mDNS devices plus CT network scan (`CT_SCAN_OPTION` → `async_step_ct_scan` → `async_step_ct_select`) and manual IP (`CT_MANUAL_OPTION` → `async_step_ct`).
+- Subnet scan (`ct_discovery.py`) parses IPv4 CIDR/single IP, caps at 1024 hosts (`/22` or smaller), probes HTTP `/rpc` `Shelly.GetDeviceInfo` with 0.8 s timeout and 128 concurrency, filters `ELECWAY-3CT*` models and configured MACs.
 - Config entry data: `device_type="ct"`, `host`, `port`, `mac`, `model`, `device_id`, `sw_version`, `fw_id`.
 - Unique ID: `ct_<MAC uppercase>`; device identifier `(elecway, ct_<MAC>)`.
 - `ct_api.py`: aiohttp `POST http://<ip>:<port>/rpc` JSON-RPC 2.0 client (5 s timeout).
@@ -42,7 +43,7 @@ Protocol details:
 
 - `__init__.py`: `entry.data.get("device_type") == "ct"` → `ElecwayCtClient` + `ElecwayCtCoordinator` + `async_forward_entry_setups`; otherwise existing storage `StorageClient` path.
 - `sensor.py`: `isinstance(entry.runtime_data, ElecwayCtCoordinator)` dispatches to `async_setup_ct_entry`; storage behavior unchanged.
-- `config_flow.py`: user step lists discovered storage devices plus `Elecway CT meter (manual IP)`; `async_step_ct` validates model prefix `ELECWAY-3CT`.
+- `config_flow.py`: user step lists discovered storage devices plus `Elecway CT meter (scan network)` and `Elecway CT meter (manual IP)`; `async_step_ct` validates model prefix `ELECWAY-3CT`; `async_step_ct_scan`/`async_step_ct_select` handle subnet discovery.
 
 ## Testing
 
@@ -55,7 +56,7 @@ python -m pytest -q
 
 Key tests:
 - `tests/test_config_flow.py` — storage discovery/validation plus CT manual entry tests live in `tests/test_ct.py`.
-- `tests/test_ct.py` — CT config flow success/errors/model check, 76 sensors, values, device registry, identity verification, incomplete-status retry, late component registration, daily energy reset, unavailable/recovery.
+- `tests/test_ct.py`, `tests/test_ct_discovery.py` — CT config flow/scan discovery success/errors/model check, 76 sensors, values, device registry, identity verification, incomplete-status retry, late component registration, daily energy reset, unavailable/recovery.
 - Existing storage snapshot tests must remain unchanged/passing.
 
 ## Do not
