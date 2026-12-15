@@ -28,15 +28,15 @@ description: Develop, test, and deploy the Elecway Home Assistant custom integra
 - Config entry data: `device_type="ct"`, `host`, `port`, `mac`, `model`, `device_id`, `sw_version`, `fw_id`.
 - Unique ID: `ct_<MAC uppercase>`; device identifier `(elecway, ct_<MAC>)`.
 - `ct_api.py`: aiohttp `POST http://<ip>:<port>/rpc` JSON-RPC 2.0 client (5 s timeout).
-- `ct_coordinator.py`: `ElecwayCtCoordinator` polls `Shelly.GetStatus` every 5 s.
-- `ct_sensor.py`: generates 77 entities from status keys `em:0`/`em:1`, `emdata:0`/`emdata:1`, `temperature:0`, root generation keys, `sys`, `wifi`.
+- `ct_coordinator.py`: `ElecwayCtCoordinator` polls `Shelly.GetStatus` every 5 s; verifies `GetDeviceInfo.mac` on initial load and after reconnect/failure, and requires `em:`+`emdata:` components on first successful refresh.
+- `ct_sensor.py`: generates 76 entities from status keys `em:0`/`em:1`, `emdata:0`/`emdata:1`, `temperature:0`, root generation keys, `sys`, `wifi`.
 
 Protocol details:
 - Request `{"id": N, "method": "Shelly.GetDeviceInfo"}`; HTTP status is 200 even for RPC errors — inspect `error`.
 - `Shelly.GetDeviceInfo`: `id`, `mac`, `model` (`ELECWAY-3CT150`), `gen`, `fw_id`, `ver`, `auth_en`.
 - `Shelly.GetStatus`: `sys`, `wifi`, `mqtt`, `em:0`/`em:1` (a/b/c current A, voltage V, act_power W, aprt_power VA, react_power var, pf, freq Hz, totals), `emdata:0`/`emdata:1` (phase/total import/export energy kWh), `temperature:0` (`tC`/`tF`), root `todayGen`, `totalGen`, `todayGridGen`, `totalGridGen`.
 - Other existing firmware RPCs: `EM.GetConfig`/`EM.SetConfig` (`anti_backflow` bool, CT `reverse` polarity), `Wifi.Scan`/`Wifi.SetConfig`, `EMData.ResetCounters`, `Shelly.Reboot`.
-- Firmware limitations: `/rpc` WebSocket returns 404 (HTTP RPC only); `/log` WS is log text; `WS.GetConfig`/`WS.SetConfig` not implemented; `sys.mac` may differ from `GetDeviceInfo.mac` (use the latter); `sys.fs_free` currently returns used size.
+- Firmware limitations: `/rpc` WebSocket returns 404 (HTTP RPC only); `/log` WS is log text; `WS.GetConfig`/`WS.SetConfig` not implemented; `sys.mac` may differ from `GetDeviceInfo.mac` (use the latter); `sys.fs_free` currently returns used size, so that ambiguous entity is intentionally not exposed. Daily energy sensors use `TOTAL_INCREASING` so midnight resets are handled by HA statistics.
 
 ## Architecture dispatch
 
@@ -55,7 +55,7 @@ python -m pytest -q
 
 Key tests:
 - `tests/test_config_flow.py` — storage discovery/validation plus CT manual entry tests live in `tests/test_ct.py`.
-- `tests/test_ct.py` — CT config flow success/errors/model check, 77 sensors, values, device registry, unavailable/recovery.
+- `tests/test_ct.py` — CT config flow success/errors/model check, 76 sensors, values, device registry, identity verification, incomplete-status retry, late component registration, daily energy reset, unavailable/recovery.
 - Existing storage snapshot tests must remain unchanged/passing.
 
 ## Do not

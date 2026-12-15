@@ -110,7 +110,10 @@ def ct_client() -> MagicMock:
 
 
 async def test_ct_manual_success(
-    hass: HomeAssistant, ct_client: MagicMock, mock_discover: AsyncMock
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    mock_discover: AsyncMock,
+    mock_setup_entry: AsyncMock,
 ) -> None:
     """Add a CT meter manually by IP address."""
     result = await hass.config_entries.flow.async_init(
@@ -216,7 +219,8 @@ async def test_ct_sensors_and_availability(
     entities = er.async_entries_for_config_entry(
         entity_registry, ct_entry.entry_id
     )
-    assert len(entities) == 77
+    assert len(entities) == 76
+    assert all(entity.original_name != "Free Filesystem" for entity in entities)
 
     voltage = hass.states.get(
         "sensor.elecway_ct_aabbccddeeff_meter_1_phase_a_voltage"
@@ -230,6 +234,16 @@ async def test_ct_sensors_and_availability(
         "sensor.elecway_ct_aabbccddeeff_total_generation"
     )
     assert generation is not None and generation.state == "301.0"
+    today_generation = hass.states.get(
+        "sensor.elecway_ct_aabbccddeeff_today_generation"
+    )
+    assert today_generation is not None
+    assert today_generation.attributes["state_class"] == "total_increasing"
+    today_grid = hass.states.get(
+        "sensor.elecway_ct_aabbccddeeff_today_grid_export"
+    )
+    assert today_grid is not None
+    assert today_grid.attributes["state_class"] == "total_increasing"
 
     device = device_registry.async_get_device_by_identifier(
         ("elecway", f"ct_{MAC}"), ct_entry.entry_id
@@ -257,3 +271,115 @@ async def test_ct_sensors_and_availability(
         ).state
         == "230.5"
     )
+
+async def test_ct_daily_energy_reset(
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    ct_entry: MockConfigEntry,
+) -> None:
+    """Daily energy sensors stay total_increasing when the device resets at midnight."""
+    ct_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(ct_entry.entry_id)
+    await hass.async_block_till_done()
+    today = "sensor.elecway_ct_aabbccddeeff_today_generation"
+    assert hass.states.get(today).attributes["state_class"] == "total_increasing"
+    assert float(hass.states.get(today).state) == 1.5
+
+    ct_client.async_get_status.return_value = {
+        **STATUS,
+        "todayGen": 0.0,
+        "todayGridGen": 0.0,
+    }
+    await ct_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert float(hass.states.get(today).state) == 0.0
+    assert hass.states.get(today).attributes["state_class"] == "total_increasing"
+
+
+async def test_ct_identity_mismatch_on_setup(
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    ct_entry: MockConfigEntry,
+) -> None:
+    """Refuse setup when the configured IP now belongs to another meter."""
+    ct_client.async_get_device_info.return_value = {**INFO, "mac": "112233445566"}
+    ct_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(ct_entry.entry_id)
+    assert ct_entry.state is ConfigEntryState.SETUP_RETRY
+    ct_client.async_get_status.assert_not_awaited()
+
+
+async def test_ct_identity_mismatch_after_reconnect(
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    ct_entry: MockConfigEntry,
+) -> None:
+    """Reject another meter's status after a disconnect and recover when identity matches."""
+    ct_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(ct_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = ct_entry.runtime_data
+    voltage_id = "sensor.elecway_ct_aabbccddeeff_meter_1_phase_a_voltage"
+    assert hass.states.get(voltage_id).state == "230.5"
+
+    ct_client.async_get_status.side_effect = ElecwayCtConnectionError("offline")
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(voltage_id).state == STATE_UNAVAILABLE
+
+    ct_client.async_get_status.side_effect = None
+    ct_client.async_get_status.return_value = {
+        **STATUS,
+        "em:0": {**STATUS["em:0"], "a_voltage": 999.9},
+    }
+    ct_client.async_get_device_info.return_value = {**INFO, "mac": "112233445566"}
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(voltage_id).state == STATE_UNAVAILABLE
+    assert coordinator.data["em:0"]["a_voltage"] == 230.5
+
+    ct_client.async_get_device_info.return_value = INFO
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(voltage_id).state == "999.9"
+
+
+async def test_ct_incomplete_initial_status_retries(
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    ct_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Unavailable meter components at first refresh cause setup retry, not partial entities."""
+    ct_client.async_get_status.return_value = {
+        "sys": STATUS["sys"],
+        "wifi": STATUS["wifi"],
+    }
+    ct_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(ct_entry.entry_id)
+    assert ct_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not er.async_entries_for_config_entry(entity_registry, ct_entry.entry_id)
+
+
+async def test_ct_late_component_registers_entity(
+    hass: HomeAssistant,
+    ct_client: MagicMock,
+    ct_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A component that appears after setup still receives its entity."""
+    ct_client.async_get_status.return_value = {
+        key: value for key, value in STATUS.items() if key != "temperature:0"
+    }
+    ct_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(ct_entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(er.async_entries_for_config_entry(entity_registry, ct_entry.entry_id)) == 75
+
+    ct_client.async_get_status.return_value = STATUS
+    await ct_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    temperature = hass.states.get("sensor.elecway_ct_aabbccddeeff_temperature")
+    assert temperature is not None and temperature.state == "36.5"
+    assert len(er.async_entries_for_config_entry(entity_registry, ct_entry.entry_id)) == 76
+

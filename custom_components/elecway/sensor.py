@@ -126,7 +126,7 @@ async def async_setup_entry(
 ) -> None:
     """Create sensors for storage devices or CT meters."""
     if isinstance(entry.runtime_data, ElecwayCtCoordinator):
-        await async_setup_ct_entry(entry.runtime_data, async_add_entities)
+        async_setup_ct_entry(entry.runtime_data, entry, async_add_entities)
         return
     async_add_entities(
         ElecwaySensor(entry.runtime_data, description) for description in SENSORS

@@ -26,6 +26,12 @@ from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError
 type ElecwayCtConfigEntry = ConfigEntry[ElecwayCtCoordinator]
 
 
+def _has_meter_data(status: dict[str, Any]) -> bool:
+    return any(key.startswith("em:") for key in status) and any(
+        key.startswith("emdata:") for key in status
+    )
+
+
 def _format_mac(mac: str) -> str | None:
     raw = re.sub(r"[^0-9a-fA-F]", "", mac).lower()
     if len(raw) != 12:
@@ -51,6 +57,7 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.model: str = entry.data.get(CONF_MODEL) or "ELECWAY-3CT150"
         self.sw_version: str = entry.data.get(CONF_SW_VERSION) or ""
         self.fw_id: str = entry.data.get(CONF_FW_ID) or ""
+        self._identity_verified = False
         super().__init__(
             hass,
             LOGGER,
@@ -61,9 +68,26 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.async_get_status()
+            if not self._identity_verified:
+                info = await self.client.async_get_device_info()
+                mac = str(info.get("mac") or "").strip().upper()
+                if mac != self.mac.upper():
+                    raise ElecwayCtApiError(
+                        "Device identity mismatch: "
+                        f"expected {self.mac}, got {mac or 'unknown'}"
+                    )
+                self._identity_verified = True
+            status = await self.client.async_get_status()
         except (ElecwayCtConnectionError, ElecwayCtApiError) as err:
+            self._identity_verified = False
             raise UpdateFailed(f"Error communicating with meter: {err}") from err
+
+        if self.data is None and not _has_meter_data(status):
+            self._identity_verified = False
+            raise UpdateFailed(
+                "Incomplete meter status: em and emdata components are required"
+            )
+        return status
 
     @property
     def device_info(self) -> DeviceInfo:

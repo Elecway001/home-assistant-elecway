@@ -44,9 +44,9 @@ EMDATA_PHASE_FIELDS: tuple[tuple[str, str, int | None], ...] = (
 )
 
 ROOT_ENERGY_FIELDS: tuple[tuple[str, str, Any, int], ...] = (
-    ("todayGen", "Today Generation", SensorStateClass.TOTAL, 3),
+    ("todayGen", "Today Generation", SensorStateClass.TOTAL_INCREASING, 3),
     ("totalGen", "Total Generation", SensorStateClass.TOTAL_INCREASING, 3),
-    ("todayGridGen", "Today Grid Export", SensorStateClass.TOTAL, 3),
+    ("todayGridGen", "Today Grid Export", SensorStateClass.TOTAL_INCREASING, 3),
     ("totalGridGen", "Total Grid Export", SensorStateClass.TOTAL_INCREASING, 3),
 )
 
@@ -254,19 +254,6 @@ def build_ct_entities(coordinator: ElecwayCtCoordinator) -> list[ElecwayCtSensor
                     entity_category=EntityCategory.DIAGNOSTIC,
                     enabled_default=False,
                 ),
-                ElecwayCtSensor(
-                    coordinator,
-                    key="sys_fs_free",
-                    name="Free Filesystem",
-                    component_key="sys",
-                    sub_key="fs_free",
-                    unit="B",
-                    device_class=SensorDeviceClass.DATA_SIZE,
-                    state_class=SensorStateClass.MEASUREMENT,
-                    precision=0,
-                    entity_category=EntityCategory.DIAGNOSTIC,
-                    enabled_default=False,
-                ),
             ]
         )
 
@@ -309,9 +296,41 @@ def build_ct_entities(coordinator: ElecwayCtCoordinator) -> list[ElecwayCtSensor
     return entities
 
 
-async def async_setup_ct_entry(
+def async_setup_ct_entry(
     coordinator: ElecwayCtCoordinator,
+    entry: ElecwayCtConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up all sensors for a CT meter."""
-    async_add_entities(build_ct_entities(coordinator))
+    """Set up CT sensors and register newly appearing components."""
+    added: set[str] = set()
+    last_components: tuple[str, ...] | None = None
+    root_keys = {field[0] for field in ROOT_ENERGY_FIELDS}
+
+    def _add_new_entities() -> None:
+        nonlocal last_components
+        status = coordinator.data
+        if not isinstance(status, dict):
+            return
+        components = tuple(
+            sorted(
+                key
+                for key in status
+                if key.startswith(("em:", "emdata:", "temperature:"))
+                or key in {"sys", "wifi", *root_keys}
+            )
+        )
+        if components == last_components:
+            return
+        last_components = components
+        new_entities: list[ElecwayCtSensor] = []
+        for entity in build_ct_entities(coordinator):
+            unique_id = entity.unique_id
+            if unique_id is None or unique_id in added:
+                continue
+            added.add(unique_id)
+            new_entities.append(entity)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _add_new_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_entities))

@@ -62,9 +62,9 @@ The CT meter integration exposes sensors for `em:0` and `em:1` (three phases eac
 - Per meter totals: total current, total active/apparent/reactive power
 - Energy per phase and total: import/export energy (kWh)
 - Device: temperature (°C), today/total generation and grid export (kWh)
-- Diagnostics (disabled by default for some): uptime, free RAM, free filesystem, WiFi RSSI/SSID, IP address
+- Diagnostics (disabled by default for some): uptime, free RAM, WiFi RSSI/SSID, IP address
 
-CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so "Free Filesystem" may represent used space.
+CT meters use the Shelly-compatible `POST /rpc` JSON-RPC endpoint. Current firmware implements HTTP RPC only; `/rpc` WebSocket is not supported (the `/log` WebSocket is a log stream only). The web UI "Outbound WebSocket Settings" page is a local draft only because `WS.GetConfig`/`WS.SetConfig` RPC methods are not implemented in current firmware. Firmware `sys.fs_free` currently returns used size, so the ambiguous Free Filesystem entity is intentionally not exposed.
 
 ## Troubleshooting
 
