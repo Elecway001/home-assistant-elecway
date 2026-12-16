@@ -46,7 +46,7 @@ def ct_serial_number(name: str, service_type: str) -> str | None:
     if not body.lower().startswith("ewayct-"):
         return None
     serial = body[len("ewayct-") :].strip().upper()
-    return serial or None
+    return serial if serial and serial != PLUG_PLACEHOLDER_MAC else None
 
 
 async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any]]:

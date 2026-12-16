@@ -242,14 +242,16 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Create a CT meter config entry after identity validation."""
         resolved_serial = ct_product_serial(info) or serial or None
-        if mac == PLUG_PLACEHOLDER_MAC and resolved_serial:
+        if mac == PLUG_PLACEHOLDER_MAC:
+            if not resolved_serial:
+                return self.async_abort(reason="ct_identity_missing")
             if legacy := self._find_legacy_placeholder_ct_entry(
                 host, port, resolved_serial, service_name
             ):
                 migrate_legacy_placeholder_ct(
                     self.hass, legacy, resolved_serial, service_name=service_name
                 )
-        unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else (resolved_serial or mac)
+        unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else resolved_serial
         await self.async_set_unique_id(f"ct_{unique_suffix}")
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: host, CONF_PORT: port}
@@ -395,14 +397,16 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="not_supported")
             serial = ct_product_serial(info) or ct_serial_number(discovery_info.name, discovery_info.type)
             service_name = discovery_info.name if serial else None
-            if mac == PLUG_PLACEHOLDER_MAC and serial:
+            if mac == PLUG_PLACEHOLDER_MAC:
+                if not serial:
+                    return self.async_abort(reason="ct_identity_missing")
                 if legacy := self._find_legacy_placeholder_ct_entry(
                     discovery_info.host, port, serial, service_name
                 ):
                     migrate_legacy_placeholder_ct(
                         self.hass, legacy, serial, service_name=service_name
                     )
-            unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else (serial or mac)
+            unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else serial
             await self.async_set_unique_id(f"ct_{unique_suffix}")
             updates: dict[str, Any] = {CONF_HOST: discovery_info.host, CONF_PORT: port}
             if serial:

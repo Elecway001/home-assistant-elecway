@@ -291,38 +291,50 @@ function buildStorageView(device, deviceEntities, text) {
 function buildCtView(device, deviceEntities, text) {
   const bySuffix = (suffix) =>
     deviceEntities.find((e) => e.entity_id.startsWith("sensor.") && suffixMatch(e.unique_id, suffix))?.entity_id;
-  const pick = (specs) => specs
-    .map(([suffix, cn, en, icon, tone]) => ({ entity: bySuffix(suffix), name: text(cn, en), icon, tone }))
-    .filter(({ entity }) => entity);
+  // Keep the component index from ct_sensor.py so separate meters never share readings.
+  const meters = [...new Set(deviceEntities
+    .filter(e => e.entity_id.startsWith("sensor."))
+    .map(e => e.unique_id?.match(/_(em1?:\d+)_/)?.[1])
+    .filter(Boolean))].sort();
+  const label = (meter, name) => meters.length > 1
+    ? `${text("电表", "Meter")} ${Number(meter.split(":")[1]) + 1} · ${name}` : name;
+  const pick = (specs) => meters.flatMap(meter => specs
+    .map(([field, cn, en, icon, tone]) => ({
+      entity: bySuffix(`${meter}_${field}`), name: label(meter, text(cn, en)), icon, tone,
+    }))
+    .filter(({ entity }) => entity));
 
-  const isThreePhase = Boolean(bySuffix("em_total_act_power") || bySuffix("em_a_act_power"));
+  const isThreePhase = meters.some(meter => meter.startsWith("em:"));
   const liveEntities = isThreePhase
     ? pick([
-        ["em_total_act_power", "总有功功率", "Total Active Power", "mdi:flash", "output"],
-        ["em_total_current", "总电流", "Total Current", "mdi:current-ac", "solar"],
-        ["em_a_act_power", "A 相功率", "Phase A Power", "mdi:alpha-a-circle-outline", "output"],
-        ["em_b_act_power", "B 相功率", "Phase B Power", "mdi:alpha-b-circle-outline", "battery"],
-        ["em_c_act_power", "C 相功率", "Phase C Power", "mdi:alpha-c-circle-outline", "discharge"],
-        ["em_a_voltage", "A 相电压", "Phase A Voltage", "mdi:sine-wave", "solar"],
-        ["em_b_voltage", "B 相电压", "Phase B Voltage", "mdi:sine-wave", "solar"],
-        ["em_c_voltage", "C 相电压", "Phase C Voltage", "mdi:sine-wave", "solar"],
+        ["total_act_power", "总有功功率", "Total Active Power", "mdi:flash", "output"],
+        ["total_current", "总电流", "Total Current", "mdi:current-ac", "solar"],
+        ["a_act_power", "A 相功率", "Phase A Power", "mdi:alpha-a-circle-outline", "output"],
+        ["b_act_power", "B 相功率", "Phase B Power", "mdi:alpha-b-circle-outline", "battery"],
+        ["c_act_power", "C 相功率", "Phase C Power", "mdi:alpha-c-circle-outline", "discharge"],
+        ["a_voltage", "A 相电压", "Phase A Voltage", "mdi:sine-wave", "solar"],
+        ["b_voltage", "B 相电压", "Phase B Voltage", "mdi:sine-wave", "solar"],
+        ["c_voltage", "C 相电压", "Phase C Voltage", "mdi:sine-wave", "solar"],
       ])
     : pick([
-        ["em1_act_power", "有功功率", "Active Power", "mdi:flash", "output"],
-        ["em1_voltage", "电压", "Voltage", "mdi:sine-wave", "solar"],
-        ["em1_current", "电流", "Current", "mdi:current-ac", "battery"],
-        ["em1_pf", "功率因数", "Power Factor", "mdi:angle-acute", "discharge"],
-        ["em1_freq", "频率", "Frequency", "mdi:waveform", "output"],
-        ["temperature", "温度", "Temperature", "mdi:thermometer", "solar"],
+        ["act_power", "有功功率", "Active Power", "mdi:flash", "output"],
+        ["voltage", "电压", "Voltage", "mdi:sine-wave", "solar"],
+        ["current", "电流", "Current", "mdi:current-ac", "battery"],
+        ["pf", "功率因数", "Power Factor", "mdi:angle-acute", "discharge"],
+        ["freq", "频率", "Frequency", "mdi:waveform", "output"],
       ]);
+  const temperature = bySuffix("temperature:0_tc");
+  if (!isThreePhase && temperature && liveEntities.length) liveEntities.push({
+    entity: temperature, name: text("温度", "Temperature"), icon: "mdi:thermometer", tone: "solar",
+  });
   const historyEntities = isThreePhase
     ? pick([
-        ["em_total_act_power", "总功率", "Total Power", "mdi:flash", "output"],
-        ["em_a_act_power", "A 相", "Phase A", "mdi:flash", "solar"],
-        ["em_b_act_power", "B 相", "Phase B", "mdi:flash", "battery"],
-        ["em_c_act_power", "C 相", "Phase C", "mdi:flash", "discharge"],
+        ["total_act_power", "总功率", "Total Power", "mdi:flash", "output"],
+        ["a_act_power", "A 相", "Phase A", "mdi:flash", "solar"],
+        ["b_act_power", "B 相", "Phase B", "mdi:flash", "battery"],
+        ["c_act_power", "C 相", "Phase C", "mdi:flash", "discharge"],
       ])
-    : pick([["em1_act_power", "有功功率", "Active Power", "mdi:flash", "output"]]);
+    : pick([["act_power", "有功功率", "Active Power", "mdi:flash", "output"]]);
 
   if (!liveEntities.length && !historyEntities.length) return null;
   const serial = device.serial_number || device.name_by_user || device.name || "Elecway CT";
@@ -357,12 +369,14 @@ function buildCtView(device, deviceEntities, text) {
       columns: [text("项目", "Metric"), text("今日", "Today"), text("累计", "Total")], groups,
     });
   } else {
-    const imp = bySuffix("emdata_total_act") || bySuffix("em1data_total_act_energy");
-    const exp = bySuffix("emdata_total_act_ret") || bySuffix("em1data_total_act_ret_energy");
-    const groups = [
-      { name: text("正向有功电量", "Import energy"), icon: "mdi:transmission-tower-import", tone: "output", values: [imp] },
-      { name: text("反向有功电量", "Export energy"), icon: "mdi:transmission-tower-export", tone: "battery", values: [exp] },
-    ].filter(({ values }) => values[0]);
+    const groups = meters.flatMap(meter => {
+      const data = meter.replace(":", "data:");
+      const unit = meter.startsWith("em1:") ? "_energy" : "";
+      return [
+        { name: label(meter, text("正向有功电量", "Import energy")), icon: "mdi:transmission-tower-import", tone: "output", values: [bySuffix(`${data}_total_act${unit}`)] },
+        { name: label(meter, text("反向有功电量", "Export energy")), icon: "mdi:transmission-tower-export", tone: "battery", values: [bySuffix(`${data}_total_act_ret${unit}`)] },
+      ];
+    }).filter(({ values }) => values[0]);
     if (groups.length) statsCards.push({
       type: "custom:elecway-energy", title: text("电量统计", "Energy"),
       columns: [text("项目", "Metric"), text("累计", "Total")], groups,
@@ -378,8 +392,9 @@ function buildCtView(device, deviceEntities, text) {
 }
 
 function buildPlugView(device, deviceEntities, text) {
+  const identifier = deviceIdentifier(device);
   const bySuffix = (prefix, suffix) =>
-    deviceEntities.find((e) => e.entity_id.startsWith(prefix) && suffixMatch(e.unique_id, suffix))?.entity_id;
+    deviceEntities.find((e) => e.entity_id.startsWith(prefix) && e.unique_id === `${identifier}_${suffix}`)?.entity_id;
   const relay = bySuffix("switch.", "relay");
   const liveEntities = [
     ["power", "实时功率", "Power", "mdi:flash", "output"],

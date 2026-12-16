@@ -175,3 +175,19 @@ async def test_step_plug_handles_unexpected_exception(hass):
         )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "unknown"}
+
+
+async def test_address_changes_during_relay_verification(hass, plug_server):
+    server, state = plug_server
+    entry = await add_manual(hass, server)
+    coordinator = entry.runtime_data
+
+    async def move_during_lookup(*args):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "port": 8081})
+        return True
+
+    with patch("custom_components.elecway.plug_coordinator.AsyncServiceInfo") as service:
+        service.return_value.async_request = move_during_lookup
+        with pytest.raises(HomeAssistantError, match="address changed"):
+            await coordinator.async_set_output(False)
+    assert not any(method == "Switch.Set" for method, _ in state["calls"])

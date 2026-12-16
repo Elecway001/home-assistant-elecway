@@ -86,6 +86,11 @@ async def test_single_phase_flow_and_entities(hass, entity_registry, legacy_serv
         assert float(sensor.state) == value
         assert sensor.attributes["unit_of_measurement"] == unit
     assert hass.states.get("sensor.elecway_ct_12345678901_import_energy").attributes["state_class"] == "total_increasing"
+    state["calls"].clear()
+    await entry.runtime_data.async_refresh()
+    assert state["calls"] == [
+        ("GET", "Shelly.GetDeviceInfo"), ("GET", "EM1.GetStatus"), ("GET", "EM1Data.GetStatus"),
+    ]
     state["offline"] = True
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()

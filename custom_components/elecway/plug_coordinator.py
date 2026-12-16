@@ -31,9 +31,12 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
             configuration_url=f"http://{self.entry.data[CONF_HOST]}:{self.entry.data[CONF_PORT]}/",
         )
 
-    async def _async_verify_identity(self, *, for_command=False):
+    def _check_address(self):
         if (self._host, self._port) != (self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]):
             raise ElecwayPlugError("Plug address changed; waiting for reload")
+
+    async def _async_verify_identity(self, *, for_command=False):
+        self._check_address()
         info = await self.client.async_call("Shelly.GetDeviceInfo")
         if not is_plug_model(info.get("model")):
             raise ElecwayPlugError("Unsupported plug model")
@@ -72,6 +75,8 @@ class ElecwayPlugCoordinator(DataUpdateCoordinator):
         async with self._command_lock:
             try:
                 await self._async_verify_identity(for_command=True)
+                # Zeroconf can move the entry while HTTP or mDNS verification is pending.
+                self._check_address()
                 await self.client.async_set_output(on)
             except ElecwayPlugError as err:
                 raise HomeAssistantError(f"Unable to switch plug: {err}") from err

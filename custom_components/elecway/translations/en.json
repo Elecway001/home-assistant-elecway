@@ -1,6 +1,7 @@
 {
   "config": {
     "abort": {
+      "ct_identity_missing": "This CT uses a shared MAC address. Connect on the same network for serial number discovery or use firmware that reports the serial number.",
       "already_configured": "Device is already configured",
       "not_supported": "This is not a supported Elecway storage device, CT meter or plug.",
       "cannot_connect": "Unable to verify the discovered device over HTTP."

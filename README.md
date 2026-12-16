@@ -63,7 +63,9 @@ Battery power retains the sign reported by the device. The integration shows mis
 
 ### CT device names and serial numbers
 
-For the C3 CT firmware, `Shelly.GetDeviceInfo.auth_domain` is the product SN, and `id` is `shellypro4pm-<SN>`. These use the same firmware SN as the BLE advertisement and `EwayCT-<SN>` mDNS name. The `mac` field is a separate Bluetooth MAC and remains the integration's identity key. HA displays the actual product SN in the default device title and Serial number field; it does not substitute the MAC for an unreported SN. Existing device/entity identifiers and custom names are preserved when display metadata is updated.
+For the C3 CT firmware, `Shelly.GetDeviceInfo.auth_domain` is the product SN, and `id` is `shellypro4pm-<SN>`. These use the same firmware SN as the BLE advertisement and `EwayCT-<SN>` mDNS name. The integration uses the Bluetooth MAC as the identity key when it is unique. HA displays the actual product SN in the default device title and Serial number field; it does not substitute the MAC for an unreported SN. Existing device/entity identifiers and custom names are preserved when display metadata is updated.
+
+Some older CT meters share the placeholder MAC `F008D1D8B8B8`. These meters require a product serial from the device or mDNS during setup. If manual setup cannot identify the meter across subnets, try discovery on the same LAN. A legacy entry with no saved serial or serial-bearing device ID stops accepting readings to protect its history. A new serial at the old IP alone cannot migrate that entry.
 
 ### CT meter sensors
 

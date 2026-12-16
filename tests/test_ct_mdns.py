@@ -126,6 +126,7 @@ async def test_ct_automatic_address_update(hass, ct_client, ct_entry):
     ("EwayCT-CT25090100001._etc._udp.local.._etc._udp.local.", "_etc._udp.local.", "CT25090100001"),
     ("Elecway-3CT150-B54E4D800E0._http._tcp.local.", "_http._tcp.local.", None),
     ("EwayPlug-SP123._http._tcp.local.", "_http._tcp.local.", None),
+    ("EwayCT-f008d1d8b8b8._http._tcp.local.", "_http._tcp.local.", None),
 ])
 def test_ct_serial_number(name, kind, expected):
     assert ct_serial_number(name, kind) == expected
@@ -264,23 +265,29 @@ async def test_legacy_placeholder_ct_migrates_without_duplicate(
     assert len(hass.config_entries.async_entries("elecway")) == 1
 
 
-async def test_legacy_placeholder_ct_without_proof_is_not_hijacked_by_ip(hass, ct_client, mock_setup_entry):
+@pytest.fixture
+def unidentified_ct(hass, ct_client):
     from pytest_homeassistant.common import MockConfigEntry
     from custom_components.elecway.const import PLUG_PLACEHOLDER_MAC
-    legacy = MockConfigEntry(
-        domain="elecway",
-        unique_id=f"ct_{PLUG_PLACEHOLDER_MAC}",
-        title=f"Elecway CT {PLUG_PLACEHOLDER_MAC}",
-        data={
-            "device_type": "ct", "host": "192.0.2.31", "port": 80,
-            "mac": PLUG_PLACEHOLDER_MAC, "model": "SPSW-004PE16EU",
-            "device_id": "shellypro4pm-f008d1d8b8b8",
-        },
+
+    info = {"mac": PLUG_PLACEHOLDER_MAC, "model": "SPSW-004PE16EU",
+            "id": "shellypro4pm-f008d1d8b8b8"}
+    entry = MockConfigEntry(
+        domain="elecway", unique_id=f"ct_{PLUG_PLACEHOLDER_MAC}",
+        data={"device_type": "ct", "host": "192.0.2.31", "port": 80,
+              "mac": info["mac"], "model": info["model"], "device_id": info["id"]},
     )
-    legacy.add_to_hass(hass)
-    ct_client.async_get_device_info.return_value = {
-        "mac": PLUG_PLACEHOLDER_MAC, "model": "SPSW-004PE16EU", "id": "shellypro4pm-f008d1d8b8b8",
-    }
+    entry.add_to_hass(hass)
+    ct_client.async_get_device_info.return_value = info
+    ct_client.async_get_sys_serial.return_value = None
+    return entry
+
+
+async def test_legacy_placeholder_ct_without_proof_is_not_hijacked_by_ip(
+    hass, unidentified_ct, mock_setup_entry
+):
+    legacy = unidentified_ct
+    original_id = legacy.unique_id
     info = ZeroconfServiceInfo(
         ip_address=ip_address("192.0.2.31"), ip_addresses=[ip_address("192.0.2.31")],
         port=3333, hostname="ct.local.", type="_etc._udp.local.",
@@ -290,7 +297,7 @@ async def test_legacy_placeholder_ct_without_proof_is_not_hijacked_by_ip(hass, c
         "elecway", context={"source": SOURCE_ZEROCONF}, data=info,
     )
     assert result["step_id"] == "ct_confirm"
-    assert legacy.unique_id == f"ct_{PLUG_PLACEHOLDER_MAC}"
+    assert legacy.unique_id == original_id
     assert "serial" not in legacy.data
 
 
@@ -354,3 +361,47 @@ async def test_ct_client_sys_serial_fallback(aiohttp_server, socket_enabled):
         assert await client.async_get_sys_serial() == "CT26090590003"
         mode["status_ok"] = False
         assert await client.async_get_sys_serial() is None
+
+
+@pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_ZEROCONF])
+async def test_shared_mac_without_serial_cannot_move_entry(
+    hass, mock_discover, unidentified_ct, source
+):
+    from custom_components.elecway.const import CT_MANUAL_OPTION
+
+    if source == SOURCE_USER:
+        result = await hass.config_entries.flow.async_init("elecway", context={"source": source})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"device": CT_MANUAL_OPTION}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "192.0.2.32", CONF_PORT: 80}
+        )
+    else:
+        address = ip_address("192.0.2.32")
+        info = ZeroconfServiceInfo(
+            ip_address=address, ip_addresses=[address], port=80, hostname="ct.local.",
+            type="_http._tcp.local.", name="elecway-3ct150-abcdef._http._tcp.local.",
+            properties={},
+        )
+        result = await hass.config_entries.flow.async_init(
+            "elecway", context={"source": source}, data=info
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "ct_identity_missing"
+    assert unidentified_ct.data[CONF_HOST] == "192.0.2.31"
+
+
+async def test_reassigned_ip_cannot_seed_legacy_serial(hass, unidentified_ct, ct_client):
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+    from custom_components.elecway.ct_coordinator import ElecwayCtCoordinator
+
+    ct_client.async_get_device_info.return_value["auth_domain"] = "CT99999999999"
+    coordinator = ElecwayCtCoordinator(hass, unidentified_ct, ct_client)
+    original_id = unidentified_ct.unique_id
+    with pytest.raises(UpdateFailed, match="No saved CT serial"):
+        await coordinator._async_update_data()
+    assert unidentified_ct.unique_id == original_id
+    assert "serial" not in unidentified_ct.data
+    assert coordinator.serial is None
+    ct_client.async_get_status.assert_not_awaited()

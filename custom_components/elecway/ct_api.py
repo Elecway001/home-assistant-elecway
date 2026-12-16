@@ -106,7 +106,9 @@ class ElecwayCtClient:
             raise ElecwayCtApiError(f"{method}: missing result object")
         return result
 
-    async def async_get_device_info(self, timeout: float | None = None) -> dict[str, Any]:
+    async def async_get_device_info(
+        self, timeout: float | None = None, *, verify_meter: bool = True
+    ) -> dict[str, Any]:
         """Detect POST RPC or legacy GET RPC and validate legacy meter support.
 
         Old firmware shares its SPSW model string with switches, so a model
@@ -124,7 +126,9 @@ class ElecwayCtClient:
                     info = await self.async_call(CT_RPC_GET_DEVICE_INFO, timeout=timeout)
                 if is_single_phase_model(str(info.get("model") or "")):
                     self._legacy = True
-                    await self.async_get_status()
+                    # Discovery must probe both interfaces. Polling reads them after identity checks.
+                    if verify_meter:
+                        await self.async_get_status()
                 elif self._legacy:
                     raise ElecwayCtApiError("Unsupported GET RPC device")
                 return info

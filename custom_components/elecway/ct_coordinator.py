@@ -87,7 +87,7 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (self.host, self.port) != (self.entry.data[CONF_HOST], self.entry.data[CONF_PORT]):
             raise UpdateFailed("Meter address changed; waiting for reload")
         try:
-            info = await self.client.async_get_device_info()
+            info = await self.client.async_get_device_info(verify_meter=False)
             mac = str(info.get("mac") or "").strip().upper()
             if mac != self.mac.upper():
                 raise ElecwayCtApiError(
@@ -96,7 +96,10 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             self._identity_verified = True
             http_serial = ct_product_serial(info)
-            if self.mac.upper() == PLUG_PLACEHOLDER_MAC and self.serial:
+            if self.mac.upper() == PLUG_PLACEHOLDER_MAC:
+                # A serial first seen at a reused address cannot prove the original identity.
+                if not self.serial or self.serial.upper() == PLUG_PLACEHOLDER_MAC:
+                    raise ElecwayCtApiError("No saved CT serial to verify the shared MAC")
                 if http_serial and http_serial != self.serial:
                     raise ElecwayCtApiError(
                         f"Device serial mismatch: expected {self.serial}, got {http_serial}"
@@ -130,6 +133,8 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             or (service_type == SERVICE_TYPE and resolved.port != expected_port)
                         ):
                             raise ElecwayCtApiError("The CT's mDNS address no longer matches this entry")
+            # Validate the metering interfaces before persisting identity changes.
+            status = await self.client.async_get_status()
             serial = http_serial or self.serial
             if not serial and not self._sys_serial_checked:
                 self._sys_serial_checked = True
@@ -159,7 +164,6 @@ class ElecwayCtCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             device_registry.async_update_device(
                                 device.id, name=title, serial_number=serial
                             )
-            status = await self.client.async_get_status()
         except (ElecwayCtConnectionError, ElecwayCtApiError) as err:
             self._identity_verified = False
             raise UpdateFailed(f"Error communicating with meter: {err}") from err
