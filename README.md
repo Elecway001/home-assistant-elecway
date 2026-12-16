@@ -61,6 +61,10 @@ If you previously installed the standalone Elecway Storage Dashboard, uninstall 
 
 Battery power retains the sign reported by the device. The integration shows missing measurements as unknown, and marks sensors unavailable when the connection is lost or valid reports stop. Sensors recover after valid reports resume.
 
+### CT device names and serial numbers
+
+For the C3 CT firmware, `Shelly.GetDeviceInfo.auth_domain` is the product SN, and `id` is `shellypro4pm-<SN>`. These use the same firmware SN as the BLE advertisement and `EwayCT-<SN>` mDNS name. The `mac` field is a separate Bluetooth MAC and remains the integration's identity key. HA displays the actual product SN in the default device title and Serial number field; it does not substitute the MAC for an unreported SN. Existing device/entity identifiers and custom names are preserved when display metadata is updated.
+
 ### CT meter sensors
 
 The CT meter integration exposes sensors for `em:0` and `em:1` (three phases each), `emdata:0`/`emdata:1`, device temperature, generation totals, and diagnostics:

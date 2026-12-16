@@ -34,7 +34,8 @@ from .const import (
     LOGGER,
 )
 from .ct_api import ElecwayCtApiError, ElecwayCtClient, ElecwayCtConnectionError, is_ct_model
-from .ct_discovery import async_discover_ct, async_discover_ct_mdns, is_ct_service, parse_scan_subnet
+from .ct_identity import ct_product_serial, ct_title, migrate_legacy_placeholder_ct
+from .ct_discovery import async_discover_ct, async_discover_ct_mdns, ct_serial_number, is_ct_service, parse_scan_subnet
 from .discovery import async_discover, storage_serial_number
 from .plug_api import ElecwayPlugClient, ElecwayPlugError, normalize_plug_mac
 from .plug_discovery import async_discover_plugs, async_scan_plugs, plug_serial_number
@@ -50,6 +51,7 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         self._devices: dict[str, ZeroconfServiceInfo] = {}
         self._discovery: ZeroconfServiceInfo
         self._ct_devices: dict[str, dict[str, Any]] = {}
+        self._ct_mdns_info: dict[tuple[str, int], tuple[str, str | None]] = {}
         self._ct_pending: dict[str, Any] = {}
         self._plug_devices: dict[str, dict[str, Any]] = {}
         self._plug_pending: dict[str, Any] = {}
@@ -102,12 +104,31 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             serial: f"{serial} ({info.host})"
             for serial, info in self._devices.items()
         }
+        self._ct_mdns_info = {
+            (data["host"], data["port"]): (str(data["serial"]), data.get("service_name"))
+            for data in ct_devices.values()
+            if data.get("serial")
+        }
+        legacy_ct_endpoints = {
+            (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT)): entry
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            if entry.unique_id == f"ct_{PLUG_PLACEHOLDER_MAC}"
+        }
         self._ct_devices = {
-            mac: data for mac, data in ct_devices.items() if f"ct_{mac}" not in configured
+            key: data
+            for key, data in ct_devices.items()
+            if f"ct_{key}" not in configured
+            and not (
+                str(data["info"].get("mac") or "").strip().upper() == PLUG_PLACEHOLDER_MAC
+                and (legacy := legacy_ct_endpoints.get((data["host"], data["port"]))) is not None
+                and self._legacy_placeholder_matches_serial(
+                    legacy, ct_product_serial(data["info"]) or data.get("serial"), data.get("service_name")
+                )
+            )
         }
         options.update({
-            mac: f"Elecway CT {mac} ({data['host']})"
-            for mac, data in self._ct_devices.items()
+            key: f"{ct_title(ct_product_serial(data['info']) or data.get('serial') or key)} ({data['host']})"
+            for key, data in self._ct_devices.items()
         })
         self._plug_devices = {}
         for serial, data in plug_devices.items():
@@ -155,8 +176,13 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                 if not mac or not is_ct_model(model):
                     errors["base"] = "invalid_response"
                 else:
+                    serial, service_name = self._ct_mdns_info.get((host, port), (None, None))
+                    if not ct_product_serial(info) and not serial:
+                        candidate = await client.async_get_sys_serial()
+                        if isinstance(candidate, str):
+                            serial = candidate
                     return await self._async_create_ct_entry(
-                        mac, info, host, port
+                        mac, info, host, port, serial=serial, service_name=service_name
                     )
 
         return self.async_show_form(
@@ -172,26 +198,78 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    @staticmethod
+    def _legacy_placeholder_matches_serial(
+        entry: Any, serial: str | None, service_name: str | None = None
+    ) -> bool:
+        """Only auto-migrate a placeholder-MAC entry when it proves the same SN."""
+        if not serial:
+            return False
+        saved_serial = str(entry.data.get(CONF_SERIAL) or "").strip().upper()
+        saved_id_serial = ct_product_serial({"id": entry.data.get(CONF_DEVICE_ID)})
+        saved_service = entry.data.get(CONF_SERVICE_NAME)
+        return (
+            saved_serial == serial.upper()
+            or saved_id_serial == serial.upper()
+            or (bool(service_name) and saved_service == service_name)
+        )
+
+    def _find_legacy_placeholder_ct_entry(
+        self, host: str, port: int, serial: str | None, service_name: str | None = None
+    ):
+        """Find an unmigrated ct_<placeholder_mac> entry proven to be this device."""
+        return next(
+            (
+                entry
+                for entry in self.hass.config_entries.async_entries(DOMAIN)
+                if entry.unique_id == f"ct_{PLUG_PLACEHOLDER_MAC}"
+                and entry.data.get(CONF_HOST) == host
+                and entry.data.get(CONF_PORT) == port
+                and self._legacy_placeholder_matches_serial(entry, serial, service_name)
+            ),
+            None,
+        )
+
     async def _async_create_ct_entry(
-        self, mac: str, info: dict[str, Any], host: str, port: int
+        self,
+        mac: str,
+        info: dict[str, Any],
+        host: str,
+        port: int,
+        *,
+        serial: str | None = None,
+        service_name: str | None = None,
     ) -> ConfigFlowResult:
         """Create a CT meter config entry after identity validation."""
-        await self.async_set_unique_id(f"ct_{mac}")
+        resolved_serial = ct_product_serial(info) or serial or None
+        if mac == PLUG_PLACEHOLDER_MAC and resolved_serial:
+            if legacy := self._find_legacy_placeholder_ct_entry(
+                host, port, resolved_serial, service_name
+            ):
+                migrate_legacy_placeholder_ct(
+                    self.hass, legacy, resolved_serial, service_name=service_name
+                )
+        unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else (resolved_serial or mac)
+        await self.async_set_unique_id(f"ct_{unique_suffix}")
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: host, CONF_PORT: port}
         )
+        data: dict[str, Any] = {
+            CONF_DEVICE_TYPE: DEVICE_TYPE_CT,
+            CONF_SERIAL: resolved_serial,
+            CONF_HOST: host,
+            CONF_PORT: port,
+            CONF_MAC: mac,
+            CONF_MODEL: str(info.get("model") or "").strip(),
+            CONF_DEVICE_ID: str(info.get("id") or ""),
+            CONF_SW_VERSION: str(info.get("ver") or ""),
+            CONF_FW_ID: str(info.get("fw_id") or ""),
+        }
+        if service_name:
+            data[CONF_SERVICE_NAME] = service_name
         return self.async_create_entry(
-            title=f"Elecway CT {mac}",
-            data={
-                CONF_DEVICE_TYPE: DEVICE_TYPE_CT,
-                CONF_HOST: host,
-                CONF_PORT: port,
-                CONF_MAC: mac,
-                CONF_MODEL: str(info.get("model") or "").strip(),
-                CONF_DEVICE_ID: str(info.get("id") or ""),
-                CONF_SW_VERSION: str(info.get("ver") or ""),
-                CONF_FW_ID: str(info.get("fw_id") or ""),
-            },
+            title=ct_title(resolved_serial or mac),
+            data=data,
         )
 
     async def async_step_ct_scan(
@@ -211,11 +289,29 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
                     async_get_clientsession(self.hass), hosts
                 )
                 configured = self._async_current_ids(include_ignore=False)
-                self._ct_devices = {
-                    mac: data
-                    for mac, data in devices.items()
-                    if f"ct_{mac}" not in configured
+                configured_endpoints = {
+                    (entry.data.get(CONF_HOST), entry.data.get(CONF_PORT))
+                    for entry in self.hass.config_entries.async_entries(DOMAIN)
+                    if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_CT
                 }
+                self._ct_devices = {}
+                for key, data in devices.items():
+                    mdns_serial, mdns_service = self._ct_mdns_info.get(
+                        (data["host"], data["port"]), (None, None)
+                    )
+                    serial = data.get("serial") or mdns_serial
+                    mac = str(data["info"].get("mac") or "").strip().upper()
+                    unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else (serial or mac)
+                    if f"ct_{unique_suffix}" in configured:
+                        continue
+                    if mac == PLUG_PLACEHOLDER_MAC and (data["host"], data["port"]) in configured_endpoints:
+                        continue
+                    extra = {}
+                    if serial:
+                        extra["serial"] = serial
+                    if mdns_service:
+                        extra["service_name"] = mdns_service
+                    self._ct_devices[key] = {**data, **extra}
                 if not self._ct_devices:
                     errors["base"] = "no_devices_found"
                 else:
@@ -234,18 +330,25 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Select a CT meter found by subnet scan."""
         if user_input is not None:
-            mac = str(user_input[CONF_DEVICE])
-            data = self._ct_devices.get(mac)
+            key = str(user_input[CONF_DEVICE])
+            data = self._ct_devices.get(key)
             if data is not None:
+                mac = str(data["info"].get("mac") or "").strip().upper()
+                mdns_serial, mdns_service = self._ct_mdns_info.get(
+                    (data["host"], data["port"]), (None, None)
+                )
+                serial = data.get("serial") or mdns_serial
+                service_name = data.get("service_name") or mdns_service
                 return await self._async_create_ct_entry(
-                    mac, data["info"], data["host"], data["port"]
+                    mac, data["info"], data["host"], data["port"],
+                    serial=serial, service_name=service_name,
                 )
         options = {
-            mac: (
-                f"{data['info'].get('id') or data['info'].get('model') or 'Elecway CT'}"
+            key: (
+                f"{ct_title(ct_product_serial(data['info']) or data.get('serial') or str(data['info'].get('mac') or '').strip().upper() or key)}"
                 f" ({data['host']})"
             )
-            for mac, data in self._ct_devices.items()
+            for key, data in self._ct_devices.items()
         }
         return self.async_show_form(
             step_id="ct_select",
@@ -290,11 +393,30 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
             mac = str(info.get("mac") or "").strip().upper()
             if not mac or not is_ct_model(str(info.get("model") or "")):
                 return self.async_abort(reason="not_supported")
-            await self.async_set_unique_id(f"ct_{mac}")
-            self._abort_if_unique_id_configured(
-                updates={CONF_HOST: discovery_info.host, CONF_PORT: port}
-            )
-            self._ct_pending = {"info": info, "host": discovery_info.host, "port": port}
+            serial = ct_product_serial(info) or ct_serial_number(discovery_info.name, discovery_info.type)
+            service_name = discovery_info.name if serial else None
+            if mac == PLUG_PLACEHOLDER_MAC and serial:
+                if legacy := self._find_legacy_placeholder_ct_entry(
+                    discovery_info.host, port, serial, service_name
+                ):
+                    migrate_legacy_placeholder_ct(
+                        self.hass, legacy, serial, service_name=service_name
+                    )
+            unique_suffix = mac if mac != PLUG_PLACEHOLDER_MAC else (serial or mac)
+            await self.async_set_unique_id(f"ct_{unique_suffix}")
+            updates: dict[str, Any] = {CONF_HOST: discovery_info.host, CONF_PORT: port}
+            if serial:
+                updates[CONF_SERIAL] = serial
+            if service_name:
+                updates[CONF_SERVICE_NAME] = service_name
+            self._abort_if_unique_id_configured(updates=updates)
+            self._ct_pending = {
+                "info": info,
+                "host": discovery_info.host,
+                "port": port,
+                "serial": serial,
+                "service_name": service_name,
+            }
             return await self.async_step_ct_confirm()
         if not (serial := storage_serial_number(discovery_info.name)):
             return self.async_abort(reason="not_supported")
@@ -459,12 +581,21 @@ class ElecwayConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask before adding a CT found on the local network."""
         data = self._ct_pending
         mac = str(data["info"]["mac"]).strip().upper()
-        self.context["title_placeholders"] = {"serial_number": mac}
+        serial = data.get("serial")
+        label = ct_product_serial(data["info"]) or serial or mac
+        self.context["title_placeholders"] = {"serial_number": label}
         if user_input is not None:
-            return await self._async_create_ct_entry(mac, data["info"], data["host"], data["port"])
+            return await self._async_create_ct_entry(
+                mac,
+                data["info"],
+                data["host"],
+                data["port"],
+                serial=serial,
+                service_name=data.get("service_name"),
+            )
         return self.async_show_form(
             step_id="ct_confirm",
-            description_placeholders={"mac": mac, "host": data["host"]},
+            description_placeholders={"serial": label, "mac": mac, "host": data["host"]},
         )
 
     async def async_step_confirm(

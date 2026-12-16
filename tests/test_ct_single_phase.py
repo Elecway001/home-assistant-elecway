@@ -82,18 +82,18 @@ async def test_single_phase_flow_and_entities(hass, entity_registry, legacy_serv
                 "active_power": (-100.5, "W"), "import_energy": (123.45, "kWh"),
                 "export_energy": (6.78, "kWh")}
     for name, (value, unit) in expected.items():
-        sensor = hass.states.get(f"sensor.elecway_ct_aabbccddeeff_{name}")
+        sensor = hass.states.get(f"sensor.elecway_ct_12345678901_{name}")
         assert float(sensor.state) == value
         assert sensor.attributes["unit_of_measurement"] == unit
-    assert hass.states.get("sensor.elecway_ct_aabbccddeeff_import_energy").attributes["state_class"] == "total_increasing"
+    assert hass.states.get("sensor.elecway_ct_12345678901_import_energy").attributes["state_class"] == "total_increasing"
     state["offline"] = True
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.elecway_ct_aabbccddeeff_voltage").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.elecway_ct_12345678901_voltage").state == STATE_UNAVAILABLE
     state["offline"] = False
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.elecway_ct_aabbccddeeff_voltage").state == "231.2"
+    assert hass.states.get("sensor.elecway_ct_12345678901_voltage").state == "231.2"
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

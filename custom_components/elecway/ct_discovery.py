@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import ipaddress
 from typing import Any
 
@@ -21,8 +22,10 @@ from .const import (
     CT_MDNS_NAME_PREFIXES,
     CT_MDNS_SERVICE_TYPES,
     DEFAULT_CT_PORT,
+    PLUG_PLACEHOLDER_MAC,
 )
 from .ct_api import ElecwayCtClient, ElecwayCtError, is_ct_model
+from .ct_identity import ct_product_serial
 
 
 def is_ct_service(name: str, service_type: str) -> bool:
@@ -33,6 +36,17 @@ def is_ct_service(name: str, service_type: str) -> bool:
         and name.endswith(f".{service_type}")
         and name.startswith(CT_MDNS_NAME_PREFIXES)
     )
+
+
+def ct_serial_number(name: str, service_type: str) -> str | None:
+    """Extract the CT product SN only from EwayCT-<SN> announcements."""
+    if not is_ct_service(name, service_type):
+        return None
+    body = name.split(f".{service_type}", 1)[0].strip()
+    if not body.lower().startswith("ewayct-"):
+        return None
+    serial = body[len("ewayct-") :].strip().upper()
+    return serial or None
 
 
 async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
@@ -66,7 +80,7 @@ async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any
     finally:
         await browser.async_cancel()
 
-    async def resolve(service_type: str, name: str) -> tuple[str, int] | None:
+    async def resolve(service_type: str, name: str) -> tuple[str, int, str | None, str | None] | None:
         service = AsyncServiceInfo(service_type, name)
         if not await service.async_request(aiozc.zeroconf, 2000):
             return None
@@ -74,16 +88,24 @@ async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any
         if info is None:
             return None
         port = info.port if service_type == "_http._tcp.local." else DEFAULT_CT_PORT
-        return (info.host, port) if port and info.host else None
+        if not port or not info.host:
+            return None
+        serial = ct_serial_number(name, service_type)
+        service_name = name if serial else None
+        return (info.host, port, serial, service_name)
 
-    endpoints = {
-        endpoint
-        for endpoint in await asyncio.gather(*(resolve(*key) for key in sorted(names)))
-        if endpoint is not None
-    }
+    endpoints: dict[tuple[str, int], tuple[str | None, str | None]] = {}
+    for resolved in await asyncio.gather(*(resolve(*key) for key in sorted(names))):
+        if resolved is None:
+            continue
+        host, port, serial, service_name = resolved
+        prev_serial, prev_service = endpoints.get((host, port), (None, None))
+        endpoints[(host, port)] = (serial or prev_serial, service_name or prev_service)
     session = async_get_clientsession(hass)
 
-    async def probe(host: str, port: int) -> tuple[str, dict[str, Any]] | None:
+    async def probe(
+        host: str, port: int, serial: str | None, service_name: str | None
+    ) -> tuple[str, dict[str, Any]] | None:
         try:
             info = await ElecwayCtClient(session, host, port).async_get_device_info()
         except ElecwayCtError:
@@ -91,9 +113,21 @@ async def async_discover_ct_mdns(hass: HomeAssistant) -> dict[str, dict[str, Any
         mac = str(info.get("mac") or "").strip().upper()
         if not mac or not is_ct_model(str(info.get("model") or "")):
             return None
-        return mac, {"info": info, "host": host, "port": port}
+        resolved_serial = ct_product_serial(info) or serial
+        key = mac if mac != PLUG_PLACEHOLDER_MAC else (resolved_serial or mac)
+        payload: dict[str, Any] = {"info": info, "host": host, "port": port}
+        if resolved_serial:
+            payload["serial"] = resolved_serial
+        if service_name:
+            payload["service_name"] = service_name
+        return key, payload
 
-    results = await asyncio.gather(*(probe(*endpoint) for endpoint in sorted(endpoints)))
+    results = await asyncio.gather(
+        *(
+            probe(host, port, serial, service_name)
+            for (host, port), (serial, service_name) in sorted(endpoints.items())
+        )
+    )
     return dict(result for result in results if result is not None)
 
 
@@ -147,7 +181,15 @@ async def async_discover_ct(
         model = str(info.get("model") or "").strip()
         if not mac or not is_ct_model(model):
             return None
-        return mac, {"info": info, "host": host, "port": DEFAULT_CT_PORT}
+        serial = ct_product_serial(info)
+        if not serial:
+            res = client.async_get_sys_serial(timeout=timeout)
+            serial = await res if inspect.isawaitable(res) else None
+        key = mac if mac != PLUG_PLACEHOLDER_MAC else host
+        payload: dict[str, Any] = {"info": info, "host": host, "port": DEFAULT_CT_PORT}
+        if isinstance(serial, str) and serial:
+            payload["serial"] = serial
+        return key, payload
 
     results = await asyncio.gather(*(probe(host) for host in hosts))
     return {mac: data for result in results if result for mac, data in [result]}
