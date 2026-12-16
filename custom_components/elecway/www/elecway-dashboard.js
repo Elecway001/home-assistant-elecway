@@ -109,7 +109,7 @@ class ElecwayLivePowerCard extends ElecwayCard {
   setConfig(config) {
     super.setConfig(config);
     this.content.classList.add("power-grid");
-    this.readings = config.entities.map(({ entity, name, icon, tone }) => {
+    this.readings = config.entities.map(({ entity, name, icon, tone, isBattery }) => {
       const tile = element("div", "power-metric");
       tile.dataset.tone = tone;
       const symbol = element("ha-icon");
@@ -119,7 +119,7 @@ class ElecwayLivePowerCard extends ElecwayCard {
       const unit = element("span", "power-unit");
       reading.append(value, unit);
       tile.append(symbol, element("span", "metric-label", name), reading);
-      const status = tone === "battery" ? element("span", "battery-status") : null;
+      const status = isBattery ? element("span", "battery-status") : null;
       if (status) tile.append(status);
       this.content.append(tile);
       return { entity, value, unit, status };
@@ -154,7 +154,7 @@ class ElecwayEnergyCard extends ElecwayCard {
       heading.append(cell);
     }
     const body = table.createTBody();
-    this.readings = config.groups.flatMap(({ name, icon, tone, today, total }) => {
+    this.readings = config.groups.flatMap(({ name, icon, tone, today, total, values }) => {
       const row = body.insertRow();
       const label = element("th");
       label.scope = "row";
@@ -165,7 +165,8 @@ class ElecwayEnergyCard extends ElecwayCard {
       text.append(symbol, element("span", null, name));
       label.append(text);
       row.append(label);
-      return [today, total].map((entity) => ({ entity, cell: row.insertCell() }));
+      const cols = values ?? [today, total];
+      return cols.map((entity) => ({ entity, cell: row.insertCell() }));
     });
     this.content.append(table);
   }
@@ -219,13 +220,224 @@ function plainText(value) {
     (character) => `&#${character.charCodeAt(0)};`);
 }
 
+function deviceIdentifier(device) {
+  const pair = device.identifiers?.find(([domain]) => domain === "elecway");
+  return pair ? String(pair[1] ?? "") : "";
+}
+
+function deviceKind(device) {
+  const id = deviceIdentifier(device);
+  if (id.startsWith("ct_")) return "ct";
+  if (id.startsWith("plug_")) return "plug";
+  return "storage";
+}
+
+function suffixMatch(uniqueId, suffix) {
+  return typeof uniqueId === "string" && uniqueId.endsWith(`_${suffix}`);
+}
+
+function buildStorageView(device, deviceEntities, text) {
+  const metrics = new Map();
+  for (const entity of deviceEntities) {
+    if (!entity.entity_id.startsWith("sensor.")) continue;
+    const key = entity.translation_key ??
+      (suffixMatch(entity.unique_id, "battery_soc") ? "battery_soc" : null);
+    if (METRIC_KEYS.has(key)) metrics.set(key, entity.entity_id);
+  }
+  if (!metrics.size) return null;
+  const power = POWER_METRICS.filter(([key]) => metrics.has(key))
+    .map(([key, cn, en, icon, tone]) => ({
+      entity: metrics.get(key), name: text(cn, en), icon, tone, isBattery: key === "battery_power",
+    }));
+  const energy = ENERGY_METRICS.map(([dailyKey, totalKey, cn, en, icon, tone]) => ({
+    today: metrics.get(dailyKey), total: metrics.get(totalKey), name: text(cn, en), icon, tone,
+  })).filter(({ today, total }) => today || total);
+  const title = device.name_by_user || device.model || text("储能设备", "Storage device");
+  const serial = device.serial_number || device.name_by_user || device.name || "Elecway";
+  const liveCards = [{
+    type: "markdown",
+    content: `# ${plainText(serial)}\n\n${text("电池功率为负值时，表示正在放电。", "Negative battery power indicates discharging.")}`,
+  }];
+  const statsCards = [];
+  if (metrics.has("battery_soc")) liveCards.push({
+    type: "gauge", entity: metrics.get("battery_soc"),
+    grid_options: { columns: "full" },
+    name: text("电池电量", "Battery"), min: 0, max: 100, needle: true,
+    severity: { red: 0, yellow: 20, green: 40 },
+  });
+  if (power.length) {
+    liveCards.push({
+      type: "custom:elecway-live-power", title: text("实时功率", "Live power"), entities: power,
+    });
+    statsCards.push({
+      type: "custom:elecway-power-history", title: text("功率曲线", "Power history"),
+      period: text("近 1 小时", "Last hour"),
+      unavailable: text("无法加载功率曲线", "Power history unavailable"),
+      hours_to_show: 1, entities: power.map(({ entity, name }) => ({ entity, name })),
+    });
+  }
+  if (energy.length) statsCards.push({
+    type: "custom:elecway-energy", title: text("电量统计", "Energy"),
+    columns: [text("项目", "Metric"), text("今日", "Today"), text("累计", "Total")], groups: energy,
+  });
+  const sections = [{ type: "grid", cards: liveCards }];
+  if (statsCards.length) sections.push({ type: "grid", cards: statsCards });
+  return {
+    title, path: device.id, icon: "mdi:home-battery",
+    type: "sections", max_columns: 2, sections,
+  };
+}
+
+function buildCtView(device, deviceEntities, text) {
+  const bySuffix = (suffix) =>
+    deviceEntities.find((e) => e.entity_id.startsWith("sensor.") && suffixMatch(e.unique_id, suffix))?.entity_id;
+  const pick = (specs) => specs
+    .map(([suffix, cn, en, icon, tone]) => ({ entity: bySuffix(suffix), name: text(cn, en), icon, tone }))
+    .filter(({ entity }) => entity);
+
+  const isThreePhase = Boolean(bySuffix("em_total_act_power") || bySuffix("em_a_act_power"));
+  const liveEntities = isThreePhase
+    ? pick([
+        ["em_total_act_power", "总有功功率", "Total Active Power", "mdi:flash", "output"],
+        ["em_total_current", "总电流", "Total Current", "mdi:current-ac", "solar"],
+        ["em_a_act_power", "A 相功率", "Phase A Power", "mdi:alpha-a-circle-outline", "output"],
+        ["em_b_act_power", "B 相功率", "Phase B Power", "mdi:alpha-b-circle-outline", "battery"],
+        ["em_c_act_power", "C 相功率", "Phase C Power", "mdi:alpha-c-circle-outline", "discharge"],
+        ["em_a_voltage", "A 相电压", "Phase A Voltage", "mdi:sine-wave", "solar"],
+        ["em_b_voltage", "B 相电压", "Phase B Voltage", "mdi:sine-wave", "solar"],
+        ["em_c_voltage", "C 相电压", "Phase C Voltage", "mdi:sine-wave", "solar"],
+      ])
+    : pick([
+        ["em1_act_power", "有功功率", "Active Power", "mdi:flash", "output"],
+        ["em1_voltage", "电压", "Voltage", "mdi:sine-wave", "solar"],
+        ["em1_current", "电流", "Current", "mdi:current-ac", "battery"],
+        ["em1_pf", "功率因数", "Power Factor", "mdi:angle-acute", "discharge"],
+        ["em1_freq", "频率", "Frequency", "mdi:waveform", "output"],
+        ["temperature", "温度", "Temperature", "mdi:thermometer", "solar"],
+      ]);
+  const historyEntities = isThreePhase
+    ? pick([
+        ["em_total_act_power", "总功率", "Total Power", "mdi:flash", "output"],
+        ["em_a_act_power", "A 相", "Phase A", "mdi:flash", "solar"],
+        ["em_b_act_power", "B 相", "Phase B", "mdi:flash", "battery"],
+        ["em_c_act_power", "C 相", "Phase C", "mdi:flash", "discharge"],
+      ])
+    : pick([["em1_act_power", "有功功率", "Active Power", "mdi:flash", "output"]]);
+
+  if (!liveEntities.length && !historyEntities.length) return null;
+  const serial = device.serial_number || device.name_by_user || device.name || "Elecway CT";
+  const title = device.name_by_user || device.name || serial;
+  const liveCards = [{
+    type: "markdown",
+    content: `# ${plainText(serial)}\n\n${text("功率为负值时，表示向电网馈电。", "Negative power indicates grid export.")}`,
+  }];
+  if (liveEntities.length) liveCards.push({
+    type: "custom:elecway-live-power", title: text("实时电气参数", "Live readings"), entities: liveEntities,
+  });
+
+  const statsCards = [];
+  if (historyEntities.length) statsCards.push({
+    type: "custom:elecway-power-history", title: text("功率曲线", "Power history"),
+    period: text("近 1 小时", "Last hour"),
+    unavailable: text("无法加载功率曲线", "Power history unavailable"),
+    hours_to_show: 1, entities: historyEntities.map(({ entity, name }) => ({ entity, name })),
+  });
+
+  const todayGen = bySuffix("root_todayGen");
+  const totalGen = bySuffix("root_totalGen");
+  const todayGrid = bySuffix("root_todayGridGen");
+  const totalGrid = bySuffix("root_totalGridGen");
+  if (todayGen || totalGen || todayGrid || totalGrid) {
+    const groups = [
+      { name: text("发电量", "Generation"), icon: "mdi:solar-power-variant-outline", tone: "solar", today: todayGen, total: totalGen },
+      { name: text("馈网电量", "Grid export"), icon: "mdi:transmission-tower-export", tone: "battery", today: todayGrid, total: totalGrid },
+    ].filter(({ today, total }) => today || total);
+    if (groups.length) statsCards.push({
+      type: "custom:elecway-energy", title: text("电量统计", "Energy"),
+      columns: [text("项目", "Metric"), text("今日", "Today"), text("累计", "Total")], groups,
+    });
+  } else {
+    const imp = bySuffix("emdata_total_act") || bySuffix("em1data_total_act_energy");
+    const exp = bySuffix("emdata_total_act_ret") || bySuffix("em1data_total_act_ret_energy");
+    const groups = [
+      { name: text("正向有功电量", "Import energy"), icon: "mdi:transmission-tower-import", tone: "output", values: [imp] },
+      { name: text("反向有功电量", "Export energy"), icon: "mdi:transmission-tower-export", tone: "battery", values: [exp] },
+    ].filter(({ values }) => values[0]);
+    if (groups.length) statsCards.push({
+      type: "custom:elecway-energy", title: text("电量统计", "Energy"),
+      columns: [text("项目", "Metric"), text("累计", "Total")], groups,
+    });
+  }
+
+  const sections = [{ type: "grid", cards: liveCards }];
+  if (statsCards.length) sections.push({ type: "grid", cards: statsCards });
+  return {
+    title, path: device.id, icon: "mdi:meter-electric-outline",
+    type: "sections", max_columns: 2, sections,
+  };
+}
+
+function buildPlugView(device, deviceEntities, text) {
+  const bySuffix = (prefix, suffix) =>
+    deviceEntities.find((e) => e.entity_id.startsWith(prefix) && suffixMatch(e.unique_id, suffix))?.entity_id;
+  const relay = bySuffix("switch.", "relay");
+  const liveEntities = [
+    ["power", "实时功率", "Power", "mdi:flash", "output"],
+    ["voltage", "电压", "Voltage", "mdi:sine-wave", "solar"],
+    ["current", "电流", "Current", "mdi:current-ac", "battery"],
+    ["power_factor", "功率因数", "Power Factor", "mdi:angle-acute", "discharge"],
+    ["frequency", "频率", "Frequency", "mdi:waveform", "output"],
+    ["temperature", "温度", "Temperature", "mdi:thermometer", "solar"],
+  ].map(([suffix, cn, en, icon, tone]) => ({
+    entity: bySuffix("sensor.", suffix), name: text(cn, en), icon, tone,
+  })).filter(({ entity }) => entity);
+
+  if (!relay && !liveEntities.length) return null;
+  const serial = device.serial_number || device.name_by_user || device.name || "Elecway Plug";
+  const title = device.name_by_user || device.name || serial;
+  const liveCards = [{ type: "markdown", content: `# ${plainText(serial)}` }];
+  if (relay) liveCards.push({
+    type: "entities",
+    entities: [{ entity: relay, name: text("继电器开关", "Relay switch") }],
+  });
+  if (liveEntities.length) liveCards.push({
+    type: "custom:elecway-live-power", title: text("实时监测", "Live readings"), entities: liveEntities,
+  });
+
+  const statsCards = [];
+  const powerEntity = bySuffix("sensor.", "power");
+  if (powerEntity) statsCards.push({
+    type: "custom:elecway-power-history", title: text("功率曲线", "Power history"),
+    period: text("近 1 小时", "Last hour"),
+    unavailable: text("无法加载功率曲线", "Power history unavailable"),
+    hours_to_show: 1, entities: [{ entity: powerEntity, name: text("功率", "Power") }],
+  });
+  const imp = bySuffix("sensor.", "energy");
+  const exp = bySuffix("sensor.", "export_energy");
+  const groups = [
+    { name: text("正向电量", "Import energy"), icon: "mdi:flash-outline", tone: "output", values: [imp] },
+    { name: text("反向电量", "Export energy"), icon: "mdi:transmission-tower-export", tone: "battery", values: [exp] },
+  ].filter(({ values }) => values[0]);
+  if (groups.length) statsCards.push({
+    type: "custom:elecway-energy", title: text("电量统计", "Energy"),
+    columns: [text("项目", "Metric"), text("累计", "Total")], groups,
+  });
+
+  const sections = [{ type: "grid", cards: liveCards }];
+  if (statsCards.length) sections.push({ type: "grid", cards: statsCards });
+  return {
+    title, path: device.id, icon: "mdi:power-socket-eu",
+    type: "sections", max_columns: 2, sections,
+  };
+}
+
 class ElecwayDashboardStrategy extends HTMLElement {
   static noEditor = true;
 
   static getCreateSuggestions(hass) {
     return {
-      title: hass.language?.startsWith("zh") ? "Elecway 储能" : "Elecway Storage",
-      icon: "mdi:home-battery",
+      title: hass.language?.startsWith("zh") ? "Elecway 能源" : "Elecway Energy",
+      icon: "mdi:lightning-bolt",
     };
   }
 
@@ -236,74 +448,35 @@ class ElecwayDashboardStrategy extends HTMLElement {
       hass.callWS({ type: "config/device_registry/list" }),
       hass.callWS({ type: "config/entity_registry/list" }),
     ]);
-    const byDevice = new Map();
+    const entitiesByDevice = new Map();
     for (const entity of entities) {
-      if (entity.platform !== "elecway" || entity.disabled_by || entity.hidden_by ||
-          !entity.entity_id.startsWith("sensor.")) continue;
-      // The battery device class supplies the name in 1.0.1 without a translation key.
-      const key = entity.translation_key ??
-        (entity.unique_id?.endsWith("_battery_soc") ? "battery_soc" : null);
-      if (!METRIC_KEYS.has(key)) continue;
-      if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, new Map());
-      byDevice.get(entity.device_id).set(key, entity.entity_id);
+      if (entity.platform !== "elecway" || entity.disabled_by || entity.hidden_by) continue;
+      if (!entitiesByDevice.has(entity.device_id)) entitiesByDevice.set(entity.device_id, []);
+      entitiesByDevice.get(entity.device_id).push(entity);
     }
     const views = devices
       .filter((device) => !device.disabled_by &&
         device.identifiers?.some(([domain]) => domain === "elecway") &&
-        byDevice.has(device.id))
+        entitiesByDevice.has(device.id))
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((device) => {
-        const metrics = byDevice.get(device.id);
-        const power = POWER_METRICS.filter(([key]) => metrics.has(key))
-          .map(([key, cn, en, icon, tone]) => ({ entity: metrics.get(key), name: text(cn, en), icon, tone }));
-        const energy = ENERGY_METRICS.map(([dailyKey, totalKey, cn, en, icon, tone]) => ({
-          today: metrics.get(dailyKey), total: metrics.get(totalKey), name: text(cn, en), icon, tone,
-        })).filter(({ today, total }) => today || total);
-        const title = device.model || text("储能设备", "Storage device");
-        const serial = device.serial_number || device.name_by_user || device.name || "Elecway";
-        const liveCards = [{
-          type: "markdown",
-          content: `# ${plainText(serial)}\n\n${text("电池功率为负值时，表示正在放电。", "Negative battery power indicates discharging.")}`,
-        }];
-        const statsCards = [];
-        if (metrics.has("battery_soc")) liveCards.push({
-          type: "gauge", entity: metrics.get("battery_soc"),
-          grid_options: { columns: "full" },
-          name: text("电池电量", "Battery"), min: 0, max: 100, needle: true,
-          severity: { red: 0, yellow: 20, green: 40 },
-        });
-        if (power.length) {
-          liveCards.push({
-            type: "custom:elecway-live-power", title: text("实时功率", "Live power"), entities: power,
-          });
-          statsCards.push({
-            type: "custom:elecway-power-history", title: text("功率曲线", "Power history"),
-            period: text("近 1 小时", "Last hour"),
-            unavailable: text("无法加载功率曲线", "Power history unavailable"),
-            hours_to_show: 1, entities: power.map(({ entity, name }) => ({ entity, name })),
-          });
-        }
-        if (energy.length) statsCards.push({
-          type: "custom:elecway-energy", title: text("电量统计", "Energy"),
-          columns: [text("项目", "Metric"), text("今日", "Today"), text("累计", "Total")], groups: energy,
-        });
-        const sections = [{ type: "grid", cards: liveCards }];
-        if (statsCards.length) sections.push({ type: "grid", cards: statsCards });
-        return {
-          title, path: device.id, icon: "mdi:home-battery",
-          type: "sections", max_columns: 2, sections,
-        };
-      });
+        const devEntities = entitiesByDevice.get(device.id);
+        const kind = deviceKind(device);
+        if (kind === "ct") return buildCtView(device, devEntities, text);
+        if (kind === "plug") return buildPlugView(device, devEntities, text);
+        return buildStorageView(device, devEntities, text);
+      })
+      .filter(Boolean);
 
     return {
       ...this.getCreateSuggestions(hass),
       views: views.length ? views : [{
-        title: text("储能设备", "Storage devices"), path: "overview",
+        title: text("Elecway 设备", "Elecway devices"), path: "overview",
         cards: [{
           type: "markdown",
           content: text(
-            "## 尚未找到 Elecway 储能设备\n请先添加 Elecway 集成，并确保传感器已启用且未隐藏，然后刷新页面。",
-            "## No Elecway storage devices found\nAdd the Elecway integration and enable its sensors, ensure they are not hidden, then refresh this page.",
+            "## 尚未找到 Elecway 设备\n请先添加 Elecway 集成，并确保传感器已启用且未隐藏，然后刷新页面。",
+            "## No Elecway devices found\nAdd the Elecway integration and enable its sensors, ensure they are not hidden, then refresh this page.",
           ),
         }],
       }],
@@ -325,7 +498,7 @@ if (!window.customStrategies.some((item) =>
   window.customStrategies.push({
     type: "elecway",
     strategyType: "dashboard",
-    name: "Elecway Storage",
-    description: "Automatically display Elecway storage devices",
+    name: "Elecway Energy",
+    description: "Automatically display Elecway storage, CT meters, and smart plugs",
   });
 }
