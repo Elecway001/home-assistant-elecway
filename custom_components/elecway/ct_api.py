@@ -14,6 +14,7 @@ from .const import (
     CT_RPC_GET_STATUS,
     CT_SINGLE_PHASE_MODEL_PREFIXES,
 )
+from .ct_identity import ct_product_serial
 
 
 def is_single_phase_model(model: str) -> bool:
@@ -157,3 +158,16 @@ class ElecwayCtClient:
                 status["temperature:0"] = meter["temperature"]
             return status
         return await self.async_call(CT_RPC_GET_STATUS)
+
+    async def async_get_sys_serial(self, timeout: float | None = None) -> str | None:
+        """Fetch product SN from Sys.GetConfig or Sys.GetStatus when supported."""
+        if self._legacy:
+            return None
+        for method in ("Sys.GetConfig", "Sys.GetStatus"):
+            try:
+                data = await self.async_call(method, timeout=timeout)
+            except ElecwayCtError:
+                continue
+            if serial := ct_product_serial(data):
+                return serial
+        return None

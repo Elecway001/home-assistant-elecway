@@ -106,3 +106,9 @@ Key tests:
 - Identity resolution order: matching saved mDNS serial from an announcement, then valid independent MAC, then compatible endpoint fallback. A different known mDNS serial must not be overwritten by an IP match during DHCP swaps.
 - Both zeroconf and manual-confirmation address updates share _abort_if_plug_configured. Update a title only when it exactly equals the old generated Elecway Plug <host> title; leave custom titles intact, preserve unique IDs, and use HA's normal data-update/reload mechanism.
 - Scan configured-device filtering uses (host, port), not host alone. tests/test_plug_identity_followup.py covers missing/invalid/placeholder saved MAC with a new valid response, two mDNS plugs swapping IPs, automatic/custom titles in both update routes, and port 8080 vs 80 filtering.
+
+## CT serial display (1.2.5)
+
+- Original C3 Shelly.GetDeviceInfo returns auth_domain=User_Config.device.info.sn_code, id=shellypro4pm-<SN>, mac=esp_read_mac(ESP_MAC_BT). BLE advert name and EwayCT-<SN> use the product SN; never label that Bluetooth MAC as the product serial.
+- ct_identity.ct_product_serial reads explicit serial/sn/auth_domain fields or the known shellypro4pm-CT... ID pattern. Do not fabricate serials from MAC-only protocol IDs. CT identity/registry/entity IDs remain MAC-based to preserve history.
+- First verified refresh updates real serial metadata and default MAC-based titles; custom titles are preserved. New configuration, pickers and confirmation text prefer the real SN. Keep both serial and mac placeholders for cached confirmation text compatibility.

@@ -52,7 +52,7 @@
       },
       "ct_confirm": {
         "title": "Discovered Elecway CT meter",
-        "description": "Set up Elecway CT {mac} at {host}?"
+        "description": "Set up Elecway CT {serial} at {host}?"
       },
       "plug": {
         "title": "Connect an Elecway plug",

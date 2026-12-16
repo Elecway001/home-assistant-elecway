@@ -74,7 +74,7 @@ class ElecwayCtSensor(CoordinatorEntity[ElecwayCtCoordinator], SensorEntity):
         super().__init__(coordinator)
         self._component_key = component_key
         self._sub_key = sub_key
-        self._attr_unique_id = f"ct_{coordinator.mac.lower()}_{key}"
+        self._attr_unique_id = f"{coordinator.identity_key}_{key}"
         self._attr_name = name
         self._attr_device_info = coordinator.device_info
         self._attr_native_unit_of_measurement = unit
